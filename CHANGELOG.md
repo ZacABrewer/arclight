@@ -9,6 +9,17 @@ at the end of this file.
 
 ## [Unreleased]
 
+### Added
+- **Notifications and services are now separate:** a *service* is where alerts go (Discord, email, ntfy and the rest). A *notification* says which events to send and to which services, with its own quiet hours and wording. One notification can send to several services. Each service gets an event only once, even when two notifications match it.
+- **Template library:** set the wording for each event once and every notification uses it. Each event has a **Message** template (title, body, image) for chat and push services, and an **Email** template (subject, headline, body, banner, details on or off, button label, Resend template) for email services. A notification can override any event's template.
+- **Pick the picture:** templates choose which image to send (poster, backdrop, album cover, artist image, book cover, or none). New variables such as `{{albumCoverUrl}}` and `{{artistImageUrl}}` are available too.
+- **Live preview with your own library:** the template preview can render against a real movie, show, album or book from your library, and shows the whole designed email for email templates.
+- **Event-specific templates:** events are now split by media kind (for example a movie import and an album import are separate events), so music, book and video alerts can each have their own wording.
+
+### Changed
+- **Music alerts use the album cover:** album and track events now show the album cover instead of no picture.
+- **Upgrade:** on first start, each existing connection's event switches become a notification for that service, and its templates carry over. Nothing needs to be set up again. The old connection fields still work through the API, but the event switches on a service no longer decide what gets sent: notifications do.
+
 ## [0.28.3] - 2026-11-30
 
 ### Added

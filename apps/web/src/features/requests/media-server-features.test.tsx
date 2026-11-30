@@ -213,39 +213,27 @@ describe('settings → requests notifications', () => {
   });
 });
 
-describe('settings → notifications triggers', () => {
-  it('shows supported request and issue triggers and saves them', async () => {
-    const triggers = Object.fromEntries(REQUEST_TRIGGERS.map((t) => [t, false]));
-    const conn = {
-      id: 1,
-      name: 'Discord',
-      implementation: 'discord',
-      tags: [],
-      settings: {},
-      onGrab: true,
-      ...triggers,
-      supportsOnGrab: true,
-      supportsOnRequestCreated: true,
-      supportsOnRequestApproved: true,
-      supportsOnRequestDeclined: true,
-      supportsOnRequestAvailable: true,
-      supportsOnIssueCreated: true,
-      supportsOnIssueUpdated: false,
+describe('settings → notifications request events', () => {
+  it('picks request and issue events on a notification and saves them', async () => {
+    const service = { id: 1, name: 'Discord', implementation: 'discord', enabled: true, tags: [], settings: {}, rateLimitPerMinute: 0, maxAttempts: 3 };
+    const rule = {
+      id: 1, name: 'Requests', enabled: true, events: ['requestCreated'], serviceIds: [1],
+      filters: { mediaTypes: [], qualities: [], users: [] }, tags: [], includeHealthWarnings: false,
+      respectQuietHours: true, quietHours: null, templates: {},
     };
-    const schema = [{ implementation: 'discord', implementationName: 'Discord', fields: [], template: { name: '', implementation: 'discord', tags: [], settings: {}, onGrab: false, ...triggers } }];
-    const calls = stubApi({ ...authRoutes(admin), '/api/v1/notification': [conn], '/api/v1/notification/schema': schema, '/api/v1/tag': [] }, (url, method, body) =>
-      method === 'PUT' && url === '/api/v1/notification/1' ? { body: { id: 1, ...(body as object) } } : undefined,
+    const catalog = { events: [], groups: [], variables: [], imageSlots: [], defaults: {} };
+    const calls = stubApi(
+      { ...authRoutes(admin), '/api/v1/notification': [service], '/api/v1/notification/schema': [], '/api/v1/tag': [], '/api/v1/notification/rule': [rule], '/api/v1/notification/catalog': catalog },
+      (url, method, body) => (method === 'PUT' && url === '/api/v1/notification/rule/1' ? { body: { ...rule, ...(body as object) } } : undefined),
     );
     renderAt('/settings/notifications');
-    fireEvent.click(await screen.findByRole('button', { name: 'Edit Discord' }));
-    const dialog = await screen.findByRole('dialog', { name: 'Edit Discord' });
-    const group = within(dialog).getByRole('group', { name: 'Request and issue events' });
-    expect(within(group).getByLabelText('New request')).toBeTruthy();
-    expect(within(group).queryByLabelText('Issue updated')).toBeNull();
-    expect(within(within(dialog).getByRole('group', { name: 'Events' })).queryByLabelText(/request created/i)).toBeNull();
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit Requests' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Edit Requests' });
+    const group = within(dialog).getByRole('group', { name: 'Requests & issues' });
+    expect((within(group).getByLabelText('New request') as HTMLInputElement).checked).toBe(true);
     fireEvent.click(within(group).getByLabelText('Request approved'));
     fireEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
-    await waitFor(() => expect(calls.find((c) => c.method === 'PUT')?.body).toMatchObject({ onRequestApproved: true, onRequestCreated: false }));
+    await waitFor(() => expect(calls.find((c) => c.method === 'PUT')?.body).toMatchObject({ events: ['requestCreated', 'requestApproved'], serviceIds: [1] }));
   });
 });
 

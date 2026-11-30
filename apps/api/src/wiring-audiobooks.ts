@@ -1,12 +1,12 @@
 import { relative } from 'node:path';
-import { asc, desc, eq, inArray } from 'drizzle-orm';
-import type { AuthorInfo, BookInfo, MediaFileInfo, MediaImage, MediaInfo, NotificationEvent, ReleaseInfo } from '@arclight/notifications';
+import { desc, eq } from 'drizzle-orm';
+import type { AuthorInfo, BookInfo, MediaFileInfo, MediaInfo, NotificationEvent, ReleaseInfo } from '@arclight/notifications';
 import type { AudioFile } from '@arclight/shared';
 import type { AppContext } from './app.js';
-import { authors, books, bookSeries, bookSeriesEntries, downloadClients, tags as tagsTable, trackedDownloads } from './db/schema.js';
+import { downloadClients, trackedDownloads } from './db/schema.js';
 import { dataValue, historyServiceFor } from './modules/history/index.js';
 import type { AudiobookImportedEvent } from './modules/imports/index.js';
-import { releaseFrom } from './modules/notifications/index.js';
+import { audiobookContextFromDb, releaseFrom } from './modules/notifications/index.js';
 
 // Audiobook imports in the pipeline wiring (wiring.ts re-exports these): one history record and
 // one "Author – Title (narrated by X)" notification per imported book. The media-server refresh
@@ -36,77 +36,16 @@ export function recordAudiobookImportInHistory(ctx: AppContext, event: Audiobook
   });
 }
 
-const AUTHOR_IMAGE_TYPES: Record<string, MediaImage['coverType'] | undefined> = {
-  headshot: 'poster',
-  cover: 'poster',
-  fanart: 'fanart',
-  banner: 'banner',
-};
-
-const httpUrl = (img: { url: string; remoteUrl?: string | null | undefined }): string | undefined =>
-  /^https?:\/\//.test(img.url) ? img.url : (img.remoteUrl ?? undefined);
-
 /**
- * Notification context of an audiobook item: the author as `MediaInfo` (audiobook headlines read
- * "Author – Title (narrated by X)"), plus author and book details (narrators, primary series and
- * position, runtime). Null when the author is gone. Shared by the audiobook grab and import
- * notifications.
+ * Notification context of an audiobook item: the author as `MediaInfo`, plus author and book
+ * details. Null when the author is gone. The body lives with the notifications module.
  */
 export function audiobookNotificationContext(
-  ctx: AppContext,
+  ctx: Pick<AppContext, 'db'>,
   authorId: number,
   bookId?: number,
 ): { media: MediaInfo; author: AuthorInfo; book?: BookInfo } | null {
-  const db = ctx.db;
-  const author = db.select().from(authors).where(eq(authors.id, authorId)).get();
-  if (!author) return null;
-  const book = bookId !== undefined ? db.select().from(books).where(eq(books.id, bookId)).get() : undefined;
-  const tagLabels = author.tags.length ? db.select().from(tagsTable).where(inArray(tagsTable.id, author.tags)).all().map((t) => t.label) : [];
-  // The book cover first (what a reader recognises), then the author's own images.
-  const images: MediaImage[] = [];
-  const bookCover = book?.images.find((i) => i.coverType === 'cover');
-  const coverUrl = bookCover ? httpUrl(bookCover) : undefined;
-  if (coverUrl) images.push({ coverType: 'poster', url: coverUrl });
-  for (const img of author.images) {
-    const coverType = AUTHOR_IMAGE_TYPES[img.coverType];
-    const url = httpUrl(img);
-    if (coverType && url && !images.some((i) => i.coverType === coverType)) images.push({ coverType, url });
-  }
-  const media: MediaInfo = {
-    id: author.id,
-    mediaType: 'audiobook',
-    title: author.name,
-    year: book?.year ?? 0,
-    tmdbId: 0,
-    path: author.path,
-    ...(author.overview ? { overview: author.overview } : {}),
-    genres: author.genres,
-    tags: tagLabels,
-    images,
-  };
-  const authorInfo: AuthorInfo = { id: author.id, name: author.name, ...(author.asin ? { asin: author.asin } : {}), path: author.path };
-  if (!book) return { media, author: authorInfo };
-  const series = db
-    .select({ name: bookSeries.name, position: bookSeriesEntries.position })
-    .from(bookSeriesEntries)
-    .innerJoin(bookSeries, eq(bookSeriesEntries.seriesId, bookSeries.id))
-    .where(eq(bookSeriesEntries.bookId, book.id))
-    .orderBy(desc(bookSeriesEntries.isPrimary), asc(bookSeriesEntries.positionSort))
-    .get();
-  const bookInfo: BookInfo = {
-    id: book.id,
-    title: book.title,
-    ...(book.subtitle ? { subtitle: book.subtitle } : {}),
-    narrators: book.narrators,
-    ...(series ? { seriesTitle: series.name } : {}),
-    ...(series?.position ? { seriesPosition: series.position } : {}),
-    ...(book.asin ? { asin: book.asin } : {}),
-    ...(book.isbn13 ? { isbn: book.isbn13 } : {}),
-    ...(book.releaseDate ? { releaseDate: book.releaseDate } : {}),
-    ...(book.runtimeMinutes ? { runtimeMs: book.runtimeMinutes * 60_000 } : {}),
-    ...(book.path ? { path: book.path } : {}),
-  };
-  return { media, author: authorInfo, book: bookInfo };
+  return audiobookContextFromDb(ctx.db, authorId, bookId);
 }
 
 function audioFileInfoFrom(file: AudioFile): MediaFileInfo {

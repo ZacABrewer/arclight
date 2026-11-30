@@ -1,6 +1,6 @@
 import { formatEvent, type FormattedEvent } from '../format.js';
 import type { FetchLike } from '../http.js';
-import { applyTemplate, type MessageTemplates } from '../template.js';
+import { applyMessageTemplate, applyTemplate, type MessageTemplates, type ResolvedTemplate } from '../template.js';
 import type { SmtpConnect } from '../smtp.js';
 import type { SpawnLike } from './custom-script.js';
 import {
@@ -21,8 +21,14 @@ export interface AgentDeps {
   connect?: SmtpConnect;
   /** Process spawner (custom-script agent). */
   spawn?: SpawnLike;
-  /** Per-event title/body templates of the destination (template.ts). */
+  /** Per-event title/body templates of the destination (template.ts). Personal destinations. */
   templates?: MessageTemplates;
+  /**
+   * The templates the dispatcher resolved for this delivery (notification overrides, then the
+   * template library). When set it replaces `templates`: `message` dresses chat / push
+   * messages, `email` the Email and Resend agents.
+   */
+  template?: ResolvedTemplate;
   /** TCP/TLS socket factory (MQTT agent). */
   socket?: SocketConnect;
 }
@@ -73,15 +79,18 @@ export abstract class BaseAgent implements NotificationAgent {
   protected readonly fetch: FetchLike;
   protected readonly now: () => Date;
   protected readonly templates: MessageTemplates | undefined;
+  protected readonly template: ResolvedTemplate | undefined;
 
   constructor(deps: AgentDeps) {
     this.fetch = deps.fetch ?? ((input, init) => globalThis.fetch(input, init));
     this.now = deps.now ?? (() => new Date());
     this.templates = deps.templates;
+    this.template = deps.template;
   }
 
   /** The event as text, with the destination's template (if any) applied. Agents use this, not `formatEvent`. */
   protected format(event: NotificationEvent): FormattedEvent {
+    if (this.template) return applyMessageTemplate(event, formatEvent(event), this.template.message);
     return applyTemplate(event, formatEvent(event), this.templates);
   }
 

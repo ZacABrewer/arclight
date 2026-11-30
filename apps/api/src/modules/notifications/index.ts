@@ -21,6 +21,17 @@ export { PersonalNotifications, allowedEvents, isPrivateHost, privateTarget, pub
 export { DeliveryLog, RateLimiter, sendWithRetry, isRetryable, backoffMs, passesFilters, DELIVERY_LOG_SIZE } from './delivery.js';
 export { EventTranslator, toMediaInfo, toEpisodeInfo, toFileInfo, releaseFrom } from './translate.js';
 export * from './schema.js';
+export { musicContextFromDb, audiobookContextFromDb } from './library-context.js';
+export {
+  migrateConnectionsToRules,
+  eventsFromFlags,
+  ruleWantsEvent,
+  resolveTemplate,
+  RULES_MIGRATED_KEY,
+  RULE_EVENT_KEYS,
+  TEMPLATE_ENTRY_KEYS,
+} from './rules.js';
+export { buildCatalog, renderPreview, sampleItems, sampleKindFor, sampleMediaFromLibrary } from './templates.js';
 export { DownloadAlerts, DISK_SPACE_CHECKS, KILL_SWITCH_URGENT_MS } from './download-alerts.js';
 export { isQuietAt, bypassesQuietHours } from './quiet-hours.js';
 

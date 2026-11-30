@@ -1,4 +1,5 @@
 import { renderEventEmail } from '../email-html.js';
+import { emailDesign } from '../template.js';
 import { buildMimeMessage, encodeHeaderValue } from '../mime.js';
 import type { EmailSettings } from '../settings.js';
 import { connectSmtp, sendMail, type SmtpConnect } from '../smtp.js';
@@ -30,9 +31,11 @@ export class EmailAgent extends BaseAgent {
 
   buildMessage(event: NotificationEvent): MailMessage {
     const formatted = this.format(event);
-    const subject = `${this.settings.subjectPrefix} ${formatted.subject}: ${formatted.title}`.trim();
+    const design = this.template ? emailDesign(event, formatted, this.template.email) : undefined;
+    const subjectLine = design?.subject ?? `${formatted.subject}: ${design?.headline ?? formatted.title}`;
+    const subject = `${this.settings.subjectPrefix} ${subjectLine}`.trim();
     const html = this.settings.format !== 'text';
-    const rendered = renderEventEmail(formatted, { instanceName: event.instanceName, subject, timestamp: event.timestamp });
+    const rendered = renderEventEmail(formatted, { instanceName: event.instanceName, subject, timestamp: event.timestamp, ...(design ? { design } : {}) });
     const raw = buildMimeMessage({
       fromName: event.instanceName,
       from: this.settings.from,

@@ -33,3 +33,48 @@
   .al-template-vars__list { grid-template-columns: minmax(0, 1fr); }
   .al-template-editor__bar > * { flex: 1 1 100%; }
 }
+
+/* Template designer: event list + editor (library and per-notification overrides). */
+.al-tpl-layout { display: grid; grid-template-columns: minmax(200px, 260px) minmax(0, 1fr); gap: 20px; align-items: start; min-width: 0; }
+.al-tpl-list { display: flex; flex-direction: column; gap: 10px; max-height: 70vh; overflow: auto; border: 1px solid var(--al-line-2); background: var(--al-well-2); padding: 8px; }
+.al-tpl-list__head { display: block; padding: 4px 8px; color: var(--al-text-4); font-size: 11px; text-transform: uppercase; letter-spacing: 0.06em; }
+.al-tpl-list__group { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
+.al-tpl-list__item { display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%; min-height: 32px; padding: 6px 8px; border: 1px solid transparent; background: transparent; color: var(--al-text-2); font: inherit; font-size: 13px; text-align: left; cursor: pointer; }
+.al-tpl-list__item:hover, .al-tpl-list__item:focus-visible { color: var(--al-text-1); border-color: var(--al-line-2); }
+.al-tpl-list__item.is-active { border-color: var(--al-cyan); background: var(--al-cyan-a06); color: var(--al-text-1); }
+.al-tpl-list__mark { flex: none; color: var(--al-cyan); font-size: 11px; }
+.al-tpl-pane { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.al-tpl-pane__head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.al-tpl-pane__title { margin: 0; color: var(--al-text-1); font-size: 16px; }
+.al-tpl-pane__actions { display: flex; gap: 8px; }
+.al-tpl-pane__intro { margin: 0; }
+.al-tpl-editor { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+.al-tpl-editor .al-tabpanel { padding-top: 12px; }
+.al-tpl-fields { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.al-tpl-row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.al-tpl-default { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.al-tpl-vars__group { display: flex; flex-direction: column; gap: 4px; margin-top: 8px; }
+.al-tpl-vars__head { color: var(--al-text-4); font-size: 11px; text-transform: uppercase; letter-spacing: 0.06em; }
+.al-tpl-vars__chips { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 6px; }
+.al-tpl-var { min-height: 28px; padding: 3px 8px; border: 1px solid var(--al-line-2); background: var(--al-well-2); color: var(--al-text-1); font-family: var(--al-mono); font-size: 12px; cursor: pointer; }
+.al-tpl-var:hover, .al-tpl-var:focus-visible { border-color: var(--al-cyan); }
+.al-tpl-preview__bar { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.al-tpl-email { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.al-tpl-email__subject { overflow-wrap: anywhere; color: var(--al-text-1); font-size: 13px; }
+.al-tpl-email__frame { width: 100%; min-height: 420px; border: 1px solid var(--al-line-2); background: #fff; }
+.al-tpl-chat { display: flex; align-items: flex-start; gap: 10px; min-width: 0; }
+.al-tpl-chat__avatar { display: inline-flex; align-items: center; justify-content: center; flex: none; width: 36px; height: 36px; border-radius: 50%; background: var(--al-cyan-a12); color: var(--al-text-1); font-weight: 600; }
+.al-tpl-chat__bubble { display: flex; flex-direction: column; gap: 6px; flex: 1 1 auto; min-width: 0; max-width: 520px; padding: 10px 12px; border: 1px solid var(--al-line-2); border-left: 3px solid var(--al-cyan); background: var(--al-well-2); }
+.al-tpl-chat__from { color: var(--al-text-4); font-size: 12px; font-weight: 600; }
+.al-tpl-chat__image { display: block; max-width: 100%; max-height: 260px; object-fit: contain; align-self: flex-start; }
+
+@media (max-width: 900px) {
+  .al-tpl-layout, .al-tpl-layout--compact { grid-template-columns: minmax(0, 1fr); }
+  .al-tpl-list { max-height: 240px; }
+}
+@media (max-width: 767px) {
+  .al-tpl-row { grid-template-columns: minmax(0, 1fr); }
+  .al-tpl-list__item, .al-tpl-var { min-height: 44px; }
+  .al-tpl-email__frame { min-height: 360px; }
+}
+.al-tpl-layout--compact { grid-template-columns: minmax(160px, 200px) minmax(0, 1fr); }

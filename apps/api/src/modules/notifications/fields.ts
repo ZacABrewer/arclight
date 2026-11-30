@@ -284,9 +284,9 @@ export function schemaFor(kind: NotificationAgentKind): NotificationSchema {
   const fields = fieldsFor(kind);
   const defaults = Object.fromEntries(fields.filter((f) => f.default !== undefined).map((f) => [f.name, f.default]));
   const caps = capabilitiesFrom(STATIC_SUPPORT[kind]);
-  const triggers = Object.fromEntries(
-    NOTIFICATION_TRIGGERS.map((t) => [t, caps[supportFlagFor(t)] && t !== 'onRename' && t !== 'onApplicationUpdate']),
-  ) as Record<NotificationTrigger, boolean>;
+  // Services no longer choose events (notifications do): a new service starts with every
+  // legacy trigger off, so saving one never creates a notification by accident.
+  const triggers = Object.fromEntries(NOTIFICATION_TRIGGERS.map((t) => [t, false])) as Record<NotificationTrigger, boolean>;
   return {
     implementation: kind,
     implementationName: IMPLEMENTATION_NAMES[kind],

@@ -12,7 +12,7 @@ import { z } from 'zod';
 import { renderEventEmail } from '../email-html.js';
 import { formatEvent, type FormattedEvent } from '../format.js';
 import { httpRequest, type FetchLike } from '../http.js';
-import { TEMPLATE_KEYS, TEMPLATE_VARIABLES, templateContext } from '../template.js';
+import { emailDesign, TEMPLATE_KEYS, TEMPLATE_VARIABLES, templateContext } from '../template.js';
 import type { NotificationAgentKind, NotificationEvent, NotificationEventType } from '../types.js';
 import { BaseAgent, MESSAGE_EVENTS, type AgentDeps } from './base.js';
 
@@ -120,7 +120,9 @@ export class ResendAgent extends BaseAgent {
 
   buildEmail(event: NotificationEvent): ResendEmail {
     const formatted = this.format(event);
-    const subject = `${this.settings.subjectPrefix ?? ''} ${formatted.subject}: ${formatted.title}`.trim();
+    const design = this.template ? emailDesign(event, formatted, this.template.email) : undefined;
+    const subjectLine = design?.subject ?? `${formatted.subject}: ${design?.headline ?? formatted.title}`;
+    const subject = `${this.settings.subjectPrefix ?? ''} ${subjectLine}`.trim();
     const from = `${event.instanceName.replace(/[<>"]/g, '')} <${this.settings.from}>`;
     const base: ResendEmail = {
       from,
@@ -130,15 +132,25 @@ export class ResendAgent extends BaseAgent {
       ...(this.settings.replyTo ? { reply_to: this.settings.replyTo } : {}),
       tags: [{ name: 'event', value: event.type }],
     };
-    const templateId = this.templateFor(event.type);
+    // The email template's Resend template wins over the service's own map.
+    const templateId = this.template?.email?.resendTemplate?.trim() || this.templateFor(event.type);
     if (templateId) {
       return {
         ...base,
         ...(this.settings.templateSubject ? {} : { subject }),
-        template: { id: templateId, variables: resendVariables(event, formatted) },
+        template: {
+          id: templateId,
+          variables: {
+            ...resendVariables(event, formatted),
+            // The email template's image pick and texts, when it has them.
+            ...(design ? { IMAGE_URL: design.imageUrl ?? '' } : {}),
+            ...(design?.headline ? { TITLE: design.headline } : {}),
+            ...(design?.body ? { BODY: design.body } : {}),
+          },
+        },
       };
     }
-    const rendered = renderEventEmail(formatted, { instanceName: event.instanceName, subject, timestamp: event.timestamp });
+    const rendered = renderEventEmail(formatted, { instanceName: event.instanceName, subject, timestamp: event.timestamp, ...(design ? { design } : {}) });
     return { ...base, subject, html: rendered.html, text: rendered.text };
   }
 

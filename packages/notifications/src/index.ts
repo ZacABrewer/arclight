@@ -90,7 +90,7 @@ export {
   type ServerInfo,
 } from './media-server.js';
 export { type FetchLike } from './http.js';
-export { emailLayout, emailButton, escapeHtml, renderEventEmail, safeUrl, textToHtml, SEVERITY_COLORS, type EmailLayoutOptions, type RenderedEmail } from './email-html.js';
+export { emailLayout, emailButton, escapeHtml, proseOf, renderEventEmail, safeUrl, textToHtml, SEVERITY_COLORS, type EmailLayoutOptions, type RenderedEmail } from './email-html.js';
 export { buildMimeMessage, encodeHeaderValue, type MimeInput } from './mime.js';
 export { sendResendEmail, resendVariables, resendVariableName, RESEND_TEMPLATE_VARIABLES, RESEND_MAX_TO, RESEND_URL, type ResendEmail } from './agents/resend.js';
 export { sendMail, connectSmtp, SmtpReplyParser, type SmtpConnect, type SmtpConnection, type SmtpReply } from './smtp.js';
@@ -118,7 +118,8 @@ export {
   ResendAgent,
 };
 export * from './template.js';
-export { sampleEvent } from './samples.js';
+export { sampleEvent, sampleEventForKey, sampleMediaFor, type SampleMedia } from './samples.js';
+export { eventArtwork, eventKeyOf, pickImage, autoImage, type EventArtwork } from './artwork.js';
 export { redactSecrets, collectSecrets, SECRET_SETTING_KEYS, SECRET_RECORD_KEYS, SECRET_LIST_KEYS, REDACTED } from './redact.js';
 
 export const NotificationAgentKindSchema = z.enum(NOTIFICATION_AGENT_KINDS);

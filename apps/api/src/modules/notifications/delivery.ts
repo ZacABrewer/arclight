@@ -1,11 +1,14 @@
 import { and, count, desc, eq, gt, lt, notInArray } from 'drizzle-orm';
 import {
+  applyMessageTemplate,
   applyTemplate,
+  emailDesign,
   formatEvent,
   NotificationError,
   redactSecrets,
   type MessageTemplates,
   type NotificationEvent,
+  type ResolvedTemplate,
 } from '@arclight/notifications';
 import type {
   NotificationDelivery,
@@ -160,6 +163,10 @@ export function passesFilters(filters: NotificationFilters | null | undefined, e
 export interface DeliveryEntry {
   event: NotificationEvent;
   templates?: MessageTemplates | undefined;
+  /** The resolved template (rule dispatch); wins over `templates` for the headline. */
+  template?: ResolvedTemplate | undefined;
+  /** The notification (rule) that sent it. */
+  ruleId?: number | undefined;
   state: NotificationDeliveryState;
   attempts?: number;
   error?: string | undefined;
@@ -167,16 +174,25 @@ export interface DeliveryEntry {
   test?: boolean;
 }
 
-function whereTarget(target: DeliveryTarget) {
+/** What a log listing covers: one destination, or one notification (rule) across its services. */
+export type DeliveryScope = DeliveryTarget | { ruleId: number };
+
+function whereTarget(target: DeliveryScope) {
+  if ('ruleId' in target) return eq(notificationDeliveries.ruleId, target.ruleId);
   return 'notificationId' in target
     ? eq(notificationDeliveries.notificationId, target.notificationId)
     : eq(notificationDeliveries.destinationId, target.destinationId);
 }
 
 /** The headline a log row shows: the message title as the destination sends it. */
-export function headlineOf(event: NotificationEvent, templates?: MessageTemplates): string {
+export function headlineOf(event: NotificationEvent, templates?: MessageTemplates, template?: ResolvedTemplate): string {
   try {
-    const formatted = applyTemplate(event, formatEvent(event), templates);
+    const base = formatEvent(event);
+    if (template?.email) {
+      const design = emailDesign(event, base, template.email);
+      return (design.subject ?? `${base.subject}: ${design.headline ?? base.title}`).slice(0, 300);
+    }
+    const formatted = template ? applyMessageTemplate(event, base, template.message) : applyTemplate(event, base, templates);
     return `${formatted.subject}: ${formatted.title}`.slice(0, 300);
   } catch {
     return event.type;
@@ -196,7 +212,8 @@ export class DeliveryLog {
         .values({
           ...('notificationId' in target ? { notificationId: target.notificationId } : { destinationId: target.destinationId }),
           eventType: entry.event.type,
-          title: headlineOf(entry.event, entry.templates),
+          title: headlineOf(entry.event, entry.templates, entry.template),
+          ruleId: entry.ruleId ?? null,
           state: entry.state,
           attempts: entry.attempts ?? (entry.state === 'sent' || entry.state === 'failed' ? 1 : 0),
           error: entry.error ?? null,
@@ -228,7 +245,7 @@ export class DeliveryLog {
       .run();
   }
 
-  list(target: DeliveryTarget, limit = DELIVERY_LOG_SIZE): NotificationDelivery[] {
+  list(target: DeliveryScope, limit = DELIVERY_LOG_SIZE): NotificationDelivery[] {
     return this.db
       .select()
       .from(notificationDeliveries)
@@ -240,7 +257,7 @@ export class DeliveryLog {
   }
 
   /** Failures since the last success, and when each last happened. */
-  status(target: DeliveryTarget): NotificationDeliveryStatus {
+  status(target: DeliveryScope): NotificationDeliveryStatus {
     const lastSent = this.db
       .select()
       .from(notificationDeliveries)
@@ -302,6 +319,8 @@ function toDelivery(row: NotificationDeliveryRow): NotificationDelivery {
     ...(row.code ? { code: row.code } : {}),
     test: row.test,
     at: row.at,
+    ...(row.notificationId != null ? { serviceId: row.notificationId } : {}),
+    ...(row.ruleId != null ? { ruleId: row.ruleId } : {}),
   };
 }
 

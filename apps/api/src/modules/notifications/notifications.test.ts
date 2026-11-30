@@ -281,7 +281,7 @@ describe('dispatch', () => {
     failing.add('https://hooks.example/Bad');
     const outcomes = await service.dispatch(grab());
     expect(outcomes).toEqual([
-      { id: bad.id, name: 'Bad', ok: false, error: 'connection refused', attempts: 3 },
+      { id: bad.id, name: 'Bad', ruleId: expect.any(Number), ok: false, error: 'connection refused', attempts: 3 },
       expect.objectContaining({ name: 'Good', ok: true }),
     ]);
     expect(sent.map((s) => s.settings['url'])).toEqual(['https://hooks.example/Good']);

@@ -1,6 +1,6 @@
 # Notifications
 
-Arclight can tell you, or other apps, when something happens: a release was grabbed, a file was imported, a health check failed, a download stalled, someone made a request. This page covers Settings > Notifications (connections to Discord, Slack, Telegram, ntfy, email, Home Assistant, MQTT and many more), the events you can pick, routing and filters, message templates, quiet hours, how delivery is retried and logged, personal destinations for your users, and browser push notifications. Everyone benefits from at least one connection; the health events in particular tell you early when a download client, VPN or disk has a problem.
+Arclight can tell you, or other apps, when something happens: a release was grabbed, a file was imported, a health check failed, a download stalled, someone made a request. This page covers Settings > Notifications (services such as Discord, Slack, Telegram, ntfy, email, Home Assistant, MQTT and many more; notifications that decide which events go where; and the template library), the events you can pick, routing and filters, message and email templates, quiet hours, how delivery is retried and logged, personal destinations for your users, and browser push notifications. Everyone benefits from at least one connection; the health events in particular tell you early when a download client, VPN or disk has a problem.
 
 Three Notification connection types (Jellyfin, Emby and Plex) do a different job: they ask your media server to rescan after an import. Those are covered in [Media servers](media-servers.md).
 
@@ -8,24 +8,52 @@ Three Notification connection types (Jellyfin, Emby and Plex) do a different job
 
 | What | Where |
 |---|---|
-| Add, edit, test and delete connections | Settings > Notifications |
+| Decide which events go to which services | Settings > Notifications, **Notifications** tab |
+| Add, edit, test and delete services (Discord, email, ntfy...) | Settings > Notifications, **Services** tab |
+| Change the wording, images and email design per event | Settings > Notifications, **Templates** tab |
 | Quiet hours, daily summary and the switch for personal destinations | Settings > Notifications, "Quiet hours and daily summary" |
 | Personal destinations (a user's own Telegram, ntfy, Discord and so on) | The user's profile page, or Account in the request portal |
 | Browser (web push) notifications, per user | Your profile page, "Show notifications in this browser" |
 | Phone notifications (the Arclight mobile app) | Your profile page in the app, "Notifications on this device"; pairing under "Mobile app". See [Mobile app](mobile-app.md) |
 | Daily admin digest of pending requests and open issues | Settings > Requests, "Daily digest" |
 
-## Adding a connection
+## How it fits together
 
-1. Go to Settings > Notifications and press **Add connection**.
+Settings > Notifications has three tabs that work together:
+
+- **Services** are where messages can go: a Discord webhook, an email account, an ntfy topic, a Home Assistant instance. A service only holds the connection details (address, token, recipients) and its delivery options (attempts and rate limit). It does not decide what it hears about.
+- **Notifications** decide what is sent where. A notification picks events (for example "a movie was imported" and "a health check failed"), one or more services to send them through, and optional filters, tags and quiet hours. One notification can send to several services, and one service can be used by several notifications.
+- **Templates** decide what the messages look like. There is one template per event (with separate designs for chat messages and for emails), shared by every notification. You only need to touch them if you want different wording, a different image or a different email layout.
+
+If two notifications would send the same event to the same service, the service gets it once: the notification created first wins (its quiet hours and template overrides apply).
+
+## Adding a service
+
+1. Open the **Services** tab and press **Add service**.
 2. Choose a type (table below, with a section per service further down).
-3. Give it a name, fill in the type's fields, and tick the events you want under **Notify on**.
+3. Give it a name and fill in the type's fields.
 4. Press **Test**. Arclight sends a test message and reports success or the reason it failed (for example `network` or `unauthorized`).
 5. Save.
 
-Connections can be switched off without deleting them. Editing a saved connection and pressing Test tests the values on screen, including unsaved edits. Secrets (tokens, passwords, webhook URLs) are never shown again after saving; leave the masked value in place to keep the stored one.
+Services can be switched off without deleting them. Editing a saved service and pressing Test tests the values on screen, including unsaved edits. Secrets (tokens, passwords, webhook URLs) are never shown again after saving; leave the masked value in place to keep the stored one. Deleting a service removes it from every notification that used it.
 
-You can have as many connections as you like, of the same type or different ones. Each one has its own events, filters, templates and delivery settings, so "everything to a Discord channel, only health problems to my phone" is just two connections.
+## Creating a notification
+
+1. Open the **Notifications** tab and press **Add notification**.
+2. Give it a name and tick the events you want. Events are grouped (Movies, TV, Music, Audiobooks, Requests & issues, Downloads, System, Podcasts), and media events can be picked per kind: "a movie was imported" and "an album was imported" are separate boxes, so a music channel can hear about albums only.
+3. Pick the services it sends through.
+4. Optionally set filters, tags, quiet hours and per-event template overrides (see below).
+5. Press **Test** to send a test message through each of its services, then save.
+
+Each notification has its own delivery log listing what it sent through which service.
+
+"Everything to a Discord channel, only health problems to my phone" is two notifications: one with every event sending to Discord, and one with the health events sending to your phone's ntfy service.
+
+### Upgrading from connections
+
+Before this layout each connection chose its own events. When you upgrade, Arclight keeps every connection as a service and creates one notification per connection with the same events, filters, tags, quiet hours and message templates, so everything keeps arriving exactly as before. This happens once. You can then merge or rename the notifications as you like.
+
+Apps and scripts that still create connections with event switches through the API keep working: Arclight makes (or updates) a matching notification for them.
 
 ## Connection types
 
@@ -309,7 +337,10 @@ A script runs with Arclight's own permissions. In Docker the script must exist i
 
 The script gets a reduced environment: the standard variables a program needs (`PATH`, `HOME`, `USER`, `LANG`, `LC_*`, `TZ`, `TEMP`/`TMP`/`TMPDIR`, `PUID`/`PGID`, and on Windows `SystemRoot`, `ComSpec`, `PATHEXT`, `USERPROFILE`, `APPDATA` and the other system folders) plus the event's `ARCLIGHT_*` variables. Other variables of the Arclight server, which can hold passwords or keys, are not passed on. If a script needs one of them, list its name in the server variable `ARCLIGHT_SCRIPT_ENV` (names separated by commas or spaces; `*` passes the whole environment, as before 0.24).
 
-## Events (Notify on)
+## Events
+
+The table lists every event with the name of its old switch. In a notification you pick them from the grouped list. Events about media can be picked per kind: grab, import, upgrade and file deleted come per movie, episode, album and book; added and deleted come per movie, series, artist and author. Ticking the whole group (for example **All movie events**) covers every kind at once.
+
 
 | Switch | Fires when | Notes |
 |---|---|---|
@@ -342,14 +373,14 @@ The script gets a reduced environment: the standard variables a program needs (`
 | New podcast episodes | A podcast feed has new episodes | Only while [Podcasts](podcasts.md) are on. Not sent when you subscribe |
 | Podcast episode downloaded | A podcast episode was saved to the podcast folder | With its size and path |
 
-Other settings on each connection:
+Other settings on each notification:
 
 | Setting | Default | What it does |
 |---|---|---|
 | Include health warnings | Off | Also send health Warnings. Errors are always sent when On health issue is on |
 | Tags | none | Only notify for series and movies carrying a matching tag. Empty means all media. Events that are not about a title (health, updates, requests) always pass |
 | Respect quiet hours | On | Hold non-urgent alerts during quiet hours (see below) |
-| Enable | On | Off keeps the connection but sends nothing |
+| Enable | On | Off keeps the notification but sends nothing |
 
 The request and issue events include links to the item only when the application URL is set under Settings > Requests. Health notifications work the same way: their **More Info** link is an absolute address built from the Application URL and opens the matching entry in System > Health docs. With no Application URL set, the link is left out.
 
@@ -357,13 +388,13 @@ Which events to pick: a good starting set for a phone connection is On health is
 
 ### Daily admin digest
 
-Settings > Requests has a **Daily digest**: once a day at the **Digest time** (server local time, default 09:00 when enabled; off by default) Arclight sends a summary of pending requests and open issues. Nothing is sent if there is nothing pending. **Send digest now** sends one immediately. The digest goes to every connection that has On request created or On issue created switched on.
+Settings > Requests has a **Daily digest**: once a day at the **Digest time** (server local time, default 09:00 when enabled; off by default) Arclight sends a summary of pending requests and open issues. Nothing is sent if there is nothing pending. **Send digest now** sends one immediately. The digest goes through every notification that includes the **Requests digest** event (upgraded connections with On request created or On issue created have it).
 
 ## Routing: who gets what
 
-Routing is the combination of three things on each connection:
+Routing is the combination of these things on each notification:
 
-1. **Events**: the "Notify on" switches decide which kinds of event the connection hears about at all.
+1. **Events and services**: the events you tick, and the services they go to.
 2. **Tags**: limit title events to series and movies that carry one of the chosen [tags](tags.md).
 3. **Filters**: narrow things further.
    - **Media kinds**: only series, movies, music or audiobooks.
@@ -374,9 +405,9 @@ An empty list means "no restriction". Events that are not about a title or a per
 
 A few common set-ups:
 
-- Everything to one Discord channel, and health problems and the kill switch to your phone through ntfy: two connections with different events.
-- Only 4K grabs to a "4K" channel: a connection with On grab, On download and the quality filter set to the 2160p qualities.
-- A family channel that only hears about movies: media kind filter set to movies.
+- Everything to one Discord channel, and health problems and the kill switch to your phone through ntfy: two notifications with different events and services.
+- Only 4K grabs to a "4K" channel: a notification with the grab and import events and the quality filter set to the 2160p qualities.
+- A family channel that only hears about movies: tick only the movie events, or set the media kind filter to movies.
 
 ## Quiet hours
 
@@ -388,7 +419,7 @@ Quiet hours hold non-urgent alerts during a time window and send them as one bat
 - **Days**: the days on which a quiet period starts. A window that runs past midnight belongs to the day it starts on.
 - The page shows how many alerts are being held and whether quiet hours are in effect right now.
 
-Each connection decides whether it follows them with **Respect quiet hours** (on by default). A connection can also have **its own quiet hours** that replace the global ones for that connection only; leave it on "follow global" to use the shared window. This is handy for a phone connection that should be quiet overnight next to a Discord channel that never sleeps.
+Each notification decides whether it follows them with **Respect quiet hours** (on by default). A notification can also have **its own quiet hours** that replace the global ones for that notification only; leave it on "follow global" to use the shared window. This is handy for a phone notification that should be quiet overnight next to a Discord channel that never sleeps.
 
 What is held and what is not:
 
@@ -398,11 +429,25 @@ What is held and what is not:
 
 ## Daily summary
 
-Once a day, at the **Summary time** (default 08:00, switched on by default) Arclight builds a summary of the previous 24 hours: what was grabbed, imported, failed, stalled, recovered or replaced, kill-switch lockdowns and their total time, free space per root folder and download folder with the change since the last summary, up to ten problems, open health issues and what is still downloading. It goes to every connection with **Daily summary** ticked. The latest summaries are kept for 30 days.
+Once a day, at the **Summary time** (default 08:00, switched on by default) Arclight builds a summary of the previous 24 hours: what was grabbed, imported, failed, stalled, recovered or replaced, kill-switch lockdowns and their total time, free space per root folder and download folder with the change since the last summary, up to ten problems, open health issues and what is still downloading. It goes through every notification with the **Daily summary** event ticked. The latest summaries are kept for 30 days.
 
 ## Message templates
 
-By default each service gets Arclight's own wording. A connection can override the title and body per event type, or for all events with the `default` template. A blank title or body keeps the default text for that part. A template for one event type wins over `default`. Test messages keep their normal text unless you give the connection a template specifically for the test event, so "Send test" still proves delivery even if a template is broken.
+By default each service gets Arclight's own wording and images. The **Templates** tab changes that per event, for every notification at once:
+
+- Pick an event on the left (grouped like the event picker, so "Movie imported" and "Album imported" have their own templates). **Default** applies to every event without its own template.
+- **Message** is for chat and push services (Discord, Telegram, ntfy...): a title, a body and an **image**.
+- **Email** is for the Email and Resend services: subject, headline, body, the image beside the text, a wide **banner** image, whether to show the details table (quality, size...), the button label, and for Resend a Resend template ID or alias that replaces the service's own template list.
+- Blank fields keep Arclight's text. **Reset to default** removes the template.
+- The preview renders the template against a real item from your library (pick another one from the list) or a sample when the library has none. The email preview shows the whole email.
+
+Webhook, MQTT, Custom Script, Home Assistant and the media servers send raw data, so they do not use these templates (a webhook body template is a setting of the webhook service).
+
+**Images.** The image picker offers Automatic, Poster, Backdrop, Logo, Banner, Album cover, Artist image, Book cover, Author image, Podcast art and No image. Automatic uses the most natural image: the album cover for music, the book cover for audiobooks, the podcast art for podcasts and the poster for everything else. A slot the item has no image for shows no image.
+
+**Overrides per notification.** A notification can override a template for its own messages only, on its **Templates** tab. This is rarely needed. Arclight picks the first template that has something filled in, in this order: the notification's template for the exact event (for example "Movie imported"), the notification's template for the event in general ("Imported"), the library's exact template, the library's general template, the notification's **Default**, the library's **Default**, then Arclight's own text.
+
+Test messages keep their normal text unless there is a template specifically for the **Test** event, so "Send test" still proves delivery even if a template is broken.
 
 The syntax is small and never runs code:
 
@@ -424,7 +469,12 @@ Variables:
 | `eventType`, `timestamp` | Event type (for example `grab`) and when it happened (ISO-8601) |
 | `subject`, `title`, `body` | The default subject, headline and message text |
 | `severity` | info, success, upgrade, warning or error |
-| `link`, `posterUrl`, `fanartUrl` | Link to the item and its images |
+| `link`, `posterUrl`, `fanartUrl` | Link to the item, its poster and backdrop |
+| `imageUrl` | The automatic image (album cover, book cover, podcast art or poster) |
+| `backdropUrl`, `logoUrl`, `bannerUrl` | Backdrop, logo and banner images |
+| `albumCoverUrl`, `artistImageUrl` | Music: the album cover and the artist's picture |
+| `bookCoverUrl`, `authorImageUrl` | Audiobooks: the book cover and the author's picture |
+| `podcastImageUrl` | Podcast artwork |
 | `mediaTitle`, `mediaYear`, `mediaType`, `overview` | Series, movie, artist or author, year, kind (series, movie, music, audiobook) and plot |
 | `episode`, `episodeTitle`, `album`, `book` | Episode label such as S01E02-E03, episode titles, album, book |
 | `quality`, `size` | For example WEBDL-1080p and 1.4 GB |
@@ -460,11 +510,11 @@ In a webhook body (and any other JSON content type) every plain `{{variable}}` i
 
 Arclight does not give up on the first hiccup.
 
-**Retries.** Every connection has **Attempts** (default 3, from 1 to 6), counting the first try. A failed attempt is retried when the problem may pass: the service could not be reached, it timed out, it answered "too many requests" (429) or it had a server error (5xx). The wait doubles each time: 2 s, 4 s, 8 s and so on, but 5 s, 10 s, 20 s after a 429, and never more than 60 s. Problems that retrying cannot fix, such as a wrong token, other 4xx answers or invalid settings, fail straight away. Set Attempts to 1 to turn retries off.
+**Retries.** Every service has **Attempts** (default 3, from 1 to 6), counting the first try. A failed attempt is retried when the problem may pass: the service could not be reached, it timed out, it answered "too many requests" (429) or it had a server error (5xx). The wait doubles each time: 2 s, 4 s, 8 s and so on, but 5 s, 10 s, 20 s after a 429, and never more than 60 s. Problems that retrying cannot fix, such as a wrong token, other 4xx answers or invalid settings, fail straight away. Set Attempts to 1 to turn retries off.
 
-**Rate limit.** **Rate limit per minute** (0 means unlimited, up to 600) caps how many messages a connection sends in a minute. Alerts over the cap are not lost: they are held and sent together as one "held alerts" message as soon as the minute has room. This protects chat channels and paid services (SMS) from a burst, for example when a whole season is imported.
+**Rate limit.** **Rate limit per minute** (0 means unlimited, up to 600) caps how many messages a service sends in a minute. Alerts over the cap are not lost: they are held and sent together as one "held alerts" message as soon as the minute has room. This protects chat channels and paid services (SMS) from a burst, for example when a whole season is imported.
 
-**Delivery log.** Each connection keeps its last 100 delivery attempts. An entry shows the event, its headline, when it happened, how many attempts it took, and its state:
+**Delivery log.** Each service keeps its last 100 delivery attempts, and each notification shows the deliveries it made across its services. An entry shows the event, its headline, when it happened, how many attempts it took, and its state:
 
 | State | Meaning |
 |---|---|
@@ -552,7 +602,7 @@ Tokens, passwords, webhook URLs and keys are stored on the server and shown mask
 | Test fails with `network` | Arclight cannot reach the service. In Docker, check DNS and that the container is allowed out. If Arclight runs behind the VPN, see [VPN](vpn.md) |
 | Test fails with `unauthorized` | Wrong token, key or password |
 | Test fails with `invalidSettings` | A field is wrong, or a webhook body template does not produce valid JSON. The message names the problem |
-| Test works but nothing arrives for real events | The event switch is off, a tag or filter excludes the item, quiet hours are holding it, or health warnings are off while the issue is only a warning. Open the connection's delivery log: it says sent, failed, held or rate limited (an event that a filter or tag excluded never appears there) |
+| Test works but nothing arrives for real events | No enabled notification has the event ticked (check the media kind too: "Movie imported" does not cover albums) and the service picked, a tag or filter excludes the item, quiet hours are holding it, or health warnings are off while the issue is only a warning. Open the connection's delivery log: it says sent, failed, held or rate limited (an event that a filter or tag excluded never appears there) |
 | Alerts arrive late, in a batch | Quiet hours or the rate limit held them; they go out as one "held alerts" message |
 | Health notification has no More Info link | Set the Application URL under Settings > Requests |
 | Email sends nothing | Check port and Security together: 587 with STARTTLS, 465 with TLS, 25 with None |

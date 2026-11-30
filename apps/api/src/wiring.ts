@@ -1,10 +1,10 @@
 import { statfs } from 'node:fs/promises';
 import { dirname, relative } from 'node:path';
 import { desc, eq, inArray } from 'drizzle-orm';
-import type { AlbumInfo, ArtistInfo, MediaFileInfo, MediaImage, MediaInfo, NotificationEvent, ReleaseInfo, TrackInfo } from '@arclight/notifications';
+import type { AlbumInfo, ArtistInfo, MediaFileInfo, MediaInfo, NotificationEvent, ReleaseInfo, TrackInfo } from '@arclight/notifications';
 import type { AnyMediaType, AudioFile, HistoryEventType, HistoryRecord, HistoryReleaseSource, Job, MediaFile } from '@arclight/shared';
 import type { AppContext } from './app.js';
-import { albumReleases, albums, artists, downloadClients, episodes, mediaFiles, tags as tagsTable, trackedDownloads, tracks } from './db/schema.js';
+import { albums, artists, downloadClients, episodes, mediaFiles, trackedDownloads, tracks } from './db/schema.js';
 import { blocklistServiceFor } from './modules/blocklist/index.js';
 import { vpnServiceFor, GRAB_GUARD_REASON } from './modules/vpn/service.js';
 import { subtitlesServiceFor } from './modules/subtitles/index.js';
@@ -33,7 +33,7 @@ import type { LibraryCommands, LibraryCommandTarget } from './modules/library/in
 import { ARTIST_SEARCH_JOB, metadataRefresherFor, musicMetadataFor, musicRefresherFor, setMusicSearchPort } from './modules/metadata/index.js';
 import { audiobookRefresherFor, AUTHOR_SEARCH_JOB, setAudiobookSearchPort } from './modules/metadata/index.js';
 import { profileMigrationServiceFor } from './modules/profile-migration/index.js';
-import { EventTranslator, notificationsServiceFor, releaseFrom, toEpisodeInfo, toFileInfo } from './modules/notifications/index.js';
+import { EventTranslator, musicContextFromDb, notificationsServiceFor, releaseFrom, toEpisodeInfo, toFileInfo } from './modules/notifications/index.js';
 import {
   releasesServiceFor,
   unreleasedNote,
@@ -783,66 +783,17 @@ export function recordAudioImportInHistory(ctx: AppContext, event: AudioImported
   });
 }
 
-const MUSIC_COVER_TYPES: Record<string, MediaImage['coverType'] | undefined> = {
-  poster: 'poster',
-  cover: 'poster',
-  fanart: 'fanart',
-  banner: 'banner',
-  clearlogo: 'clearlogo',
-  logo: 'clearlogo',
-};
-
 /**
- * Notification context of a music item: the artist as `MediaInfo` (music headlines read
- * "Artist - Album [FLAC]"), plus artist and album details. Null when the artist is gone.
- * Shared by the music grab and import notifications.
+ * Notification context of a music item: the artist as `MediaInfo`, plus artist and album
+ * details (with the album cover). Null when the artist is gone. Shared by the music grab and
+ * import notifications; the body lives with the notifications module (previews use it too).
  */
 export function musicNotificationContext(
-  ctx: AppContext,
+  ctx: Pick<AppContext, 'db'>,
   artistId: number,
   albumId?: number,
 ): { media: MediaInfo; artist: ArtistInfo; album?: AlbumInfo } | null {
-  const db = ctx.db;
-  const artist = db.select().from(artists).where(eq(artists.id, artistId)).get();
-  if (!artist) return null;
-  const album = albumId !== undefined ? db.select().from(albums).where(eq(albums.id, albumId)).get() : undefined;
-  const release =
-    album?.selectedReleaseId != null ? db.select().from(albumReleases).where(eq(albumReleases.id, album.selectedReleaseId)).get() : undefined;
-  const tagLabels = artist.tags.length ? db.select().from(tagsTable).where(inArray(tagsTable.id, artist.tags)).all().map((t) => t.label) : [];
-  const images = artist.images.flatMap((img): MediaImage[] => {
-    const coverType = MUSIC_COVER_TYPES[img.coverType];
-    const url = /^https?:\/\//.test(img.url) ? img.url : (img.remoteUrl ?? undefined);
-    return coverType && url ? [{ coverType, url }] : [];
-  });
-  const media: MediaInfo = {
-    id: artist.id,
-    mediaType: 'music',
-    title: artist.name,
-    year: album?.year ?? 0,
-    tmdbId: 0,
-    path: artist.path,
-    ...(artist.overview ? { overview: artist.overview } : {}),
-    genres: artist.genres,
-    tags: tagLabels,
-    images,
-  };
-  const artistInfo: ArtistInfo = {
-    id: artist.id,
-    name: artist.name,
-    mbArtistId: artist.mbArtistId,
-    ...(artist.disambiguation ? { disambiguation: artist.disambiguation } : {}),
-    path: artist.path,
-  };
-  if (!album) return { media, artist: artistInfo };
-  const albumInfo: AlbumInfo = {
-    id: album.id,
-    title: album.title,
-    albumType: album.primaryType,
-    ...(album.releaseDate ? { releaseDate: album.releaseDate } : {}),
-    mbReleaseGroupId: album.mbReleaseGroupId,
-    ...(release ? { mbReleaseId: release.mbReleaseId } : {}),
-  };
-  return { media, artist: artistInfo, album: albumInfo };
+  return musicContextFromDb(ctx.db, artistId, albumId);
 }
 
 /** An `import` (or `upgrade`) notification for one imported album. */

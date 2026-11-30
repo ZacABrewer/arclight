@@ -1,12 +1,19 @@
 import { z } from 'zod';
 import {
   NotificationDelivery,
+  NotificationDeliveryStatus,
   NotificationField,
   NotificationPreview,
+  NotificationRule,
+  NotificationRuleTestResult,
+  NotificationTemplateEntry,
   NotificationTemplateMeta,
   PersonalDestination,
   PersonalDestinationOptions,
+  type NotificationCatalog,
   type NotificationPreviewRequest,
+  type NotificationRuleInputRaw,
+  type NotificationSampleKind,
   type PersonalDestinationInputRaw,
 } from '@arclight/shared';
 import { request } from './client.js';
@@ -85,6 +92,53 @@ export const notificationsApi = {
   templateMeta: () => request('/notification/templates', NotificationTemplateMeta),
   /** Render a template against a sample event. */
   preview: (body: NotificationPreviewRequest) => request('/notification/preview', NotificationPreview, { method: 'POST', json: body }),
+  /** Event catalog, variables, image picks and the built-in text per event. */
+  catalog: () => request('/notification/catalog', NotificationCatalogResponse),
+  /** Library items (up to 50) a preview can use. */
+  sampleItems: (kind: NotificationSampleKind) => request('/notification/sample-items', NotificationSampleItemList, { query: { kind } }),
+};
+
+// ---- notifications (rules) and the template library -----------------------------------------
+
+/** GET /notification/catalog (an interface in shared; checked loosely here). */
+export const NotificationCatalogResponse = z.custom<NotificationCatalog>(
+  (v) => typeof v === 'object' && v !== null && Array.isArray((v as { events?: unknown }).events) && Array.isArray((v as { variables?: unknown }).variables),
+);
+
+export const NotificationSampleItemList = z.array(
+  z.looseObject({ id: z.number().int(), title: z.string(), year: z.number().int().optional(), subtitle: z.string().optional() }),
+);
+export type NotificationSampleItemList = z.infer<typeof NotificationSampleItemList>;
+
+/** A rule as listed; the bookkeeping fields stay optional so older api builds still parse. */
+export const NotificationRuleRow = NotificationRule.extend({
+  status: NotificationDeliveryStatus.optional(),
+  addedAt: z.string().optional(),
+  updatedAt: z.string().optional(),
+});
+export type NotificationRuleRow = z.infer<typeof NotificationRuleRow>;
+
+export type NotificationRuleBody = NotificationRuleInputRaw;
+
+export const NotificationTemplateLibraryResponse = z.record(z.string(), NotificationTemplateEntry);
+
+const libraryPath = (key: string) => `/notification/template-library/${encodeURIComponent(key)}`;
+
+export const notificationRulesApi = {
+  list: () => request('/notification/rule', NotificationRuleRow.array()),
+  create: (body: NotificationRuleBody) => request('/notification/rule', NotificationRuleRow, { method: 'POST', json: body }),
+  update: (id: number, body: NotificationRuleBody) => request(`/notification/rule/${id}`, NotificationRuleRow, { method: 'PUT', json: body }),
+  remove: (id: number) => request(`/notification/rule/${id}`, null, { method: 'DELETE' }),
+  /** Sends a test through each of the rule's services (its saved version). */
+  test: (id: number) => request(`/notification/rule/${id}/test`, NotificationRuleTestResult, { method: 'POST' }),
+  deliveries: (id: number) => request(`/notification/rule/${id}/deliveries`, NotificationDelivery.array()),
+};
+
+export const notificationTemplateLibraryApi = {
+  get: () => request('/notification/template-library', NotificationTemplateLibraryResponse),
+  /** An empty entry resets the key to the built-in design. */
+  save: (key: string, entry: NotificationTemplateEntry) => request(libraryPath(key), null, { method: 'PUT', json: entry }),
+  reset: (key: string) => request(libraryPath(key), null, { method: 'DELETE' }),
 };
 
 // ---- personal destinations (a user's own notification services) ----------------------------

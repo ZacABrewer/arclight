@@ -3,7 +3,20 @@
  * screens. Titles and URLs are fictional (example.com).
  */
 
-import type { EpisodeInfo, MediaFileInfo, MediaInfo, NotificationEvent, NotificationEventType, ReleaseInfo } from './types.js';
+import type {
+  AlbumInfo,
+  ArtistInfo,
+  AuthorInfo,
+  BookInfo,
+  EpisodeInfo,
+  MediaFileInfo,
+  MediaInfo,
+  NotificationEvent,
+  NotificationEventType,
+  ReleaseInfo,
+  TrackInfo,
+} from './types.js';
+import { NOTIFICATION_EVENT_TYPES } from './types.js';
 
 const SERIES: MediaInfo = {
   id: 7,
@@ -179,4 +192,99 @@ export function sampleEvent(type: NotificationEventType, instanceName = 'Arcligh
     case 'heldAlerts':
       return { ...base, type, events: [sampleEvent('grab', instanceName, applicationUrl, now), sampleEvent('import', instanceName, applicationUrl, now)], heldSince: now.toISOString() };
   }
+}
+
+const ARTIST_MEDIA: MediaInfo = {
+  id: 11,
+  mediaType: 'music',
+  title: 'The Lanterns',
+  year: 2024,
+  tmdbId: 0,
+  path: '/music/The Lanterns',
+  overview: 'An indie band from a small coastal town.',
+  genres: ['Indie'],
+  tags: [],
+  images: [{ coverType: 'poster', url: 'https://images.example.com/artist.jpg' }],
+};
+const ARTIST: ArtistInfo = { id: 11, name: 'The Lanterns', path: '/music/The Lanterns', imageUrl: 'https://images.example.com/artist.jpg' };
+const ALBUM: AlbumInfo = { id: 21, title: 'Low Tide', albumType: 'Album', releaseDate: '2024-05-03', path: '/music/The Lanterns/Low Tide (2024)', coverUrl: 'https://images.example.com/album-cover.jpg' };
+const TRACKS: TrackInfo[] = [
+  { id: 1, title: 'Harbour', mediumNumber: 1, trackNumber: 1, durationMs: 214_000 },
+  { id: 2, title: 'Breakwater', mediumNumber: 1, trackNumber: 2, durationMs: 198_000 },
+];
+
+const AUTHOR_MEDIA: MediaInfo = {
+  id: 13,
+  mediaType: 'audiobook',
+  title: 'Mara Quill',
+  year: 2022,
+  tmdbId: 0,
+  path: '/audiobooks/Mara Quill',
+  genres: ['Fantasy'],
+  tags: [],
+  images: [{ coverType: 'poster', url: 'https://images.example.com/book-cover.jpg' }],
+};
+const AUTHOR: AuthorInfo = { id: 13, name: 'Mara Quill', path: '/audiobooks/Mara Quill', imageUrl: 'https://images.example.com/author.jpg' };
+const BOOK: BookInfo = {
+  id: 23,
+  title: 'The Glass Orchard',
+  narrators: ['Sam Reed'],
+  seriesTitle: 'Orchard Cycle',
+  seriesPosition: '1',
+  runtimeMs: 41_400_000,
+  coverUrl: 'https://images.example.com/book-cover.jpg',
+};
+
+/** What a sample event is about; the api passes a real library item in its place. */
+export interface SampleMedia {
+  media: MediaInfo;
+  episodes?: EpisodeInfo[];
+  artist?: ArtistInfo;
+  album?: AlbumInfo;
+  tracks?: TrackInfo[];
+  author?: AuthorInfo;
+  book?: BookInfo;
+}
+
+const MEDIA_FIELDS = ['media', 'episodes', 'artist', 'album', 'tracks', 'author', 'book'] as const;
+
+/** The built-in sample subject for a media kind of an event key. */
+export function sampleMediaFor(kind: string): SampleMedia | undefined {
+  switch (kind) {
+    case 'movie':
+      return { media: MOVIE };
+    case 'series':
+      return { media: SERIES };
+    case 'episode':
+      return { media: SERIES, episodes: EPISODES };
+    case 'album':
+      return { media: { ...ARTIST_MEDIA }, artist: ARTIST, album: ALBUM, tracks: TRACKS };
+    case 'artist':
+      return { media: ARTIST_MEDIA, artist: ARTIST };
+    case 'book':
+      return { media: AUTHOR_MEDIA, author: AUTHOR, book: BOOK };
+    case 'author':
+      return { media: { ...AUTHOR_MEDIA, images: [{ coverType: 'poster', url: AUTHOR.imageUrl! }] }, author: AUTHOR };
+    default:
+      return undefined;
+  }
+}
+
+/**
+ * A sample for an event key (`import.album`, `requestCreated`, `default`): the event type's
+ * sample with its media swapped for the key's kind, or for `media` (a real library item).
+ */
+export function sampleEventForKey(key: string, instanceName = 'Arclight', applicationUrl?: string, now: Date = new Date(), media?: SampleMedia): NotificationEvent {
+  const [rawType, kind] = key.split('.', 2) as [string, string | undefined];
+  const type: NotificationEventType =
+    rawType === 'default' || !(NOTIFICATION_EVENT_TYPES as readonly string[]).includes(rawType) ? 'import' : (rawType as NotificationEventType);
+  const event = sampleEvent(type, instanceName, applicationUrl, now);
+  const subject = media ?? (kind ? sampleMediaFor(kind) : undefined);
+  if (!subject || !('media' in event)) return event;
+  const out = { ...event } as Record<string, unknown>;
+  for (const field of MEDIA_FIELDS) delete out[field];
+  for (const field of MEDIA_FIELDS) if (subject[field] !== undefined) out[field] = subject[field];
+  // A whole show (added / removed) has no episode; episode events without one get the sample's.
+  if (kind === 'episode' && !subject.episodes) out['episodes'] = EPISODES;
+  return out as unknown as NotificationEvent;
 }

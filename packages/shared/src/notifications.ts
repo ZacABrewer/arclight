@@ -129,11 +129,200 @@ export const NotificationFilters = z.object({
 });
 export type NotificationFilters = z.infer<typeof NotificationFilters>;
 
+/**
+ * Which artwork a template shows. `auto` picks the natural image for the event: the album
+ * cover (else the artist image) for music, the book cover for audiobooks, the poster for
+ * movies and shows, the podcast art for podcasts. `none` shows no image.
+ */
+export const NOTIFICATION_IMAGE_SLOTS = [
+  'auto',
+  'poster',
+  'backdrop',
+  'logo',
+  'banner',
+  'albumCover',
+  'artistImage',
+  'bookCover',
+  'authorImage',
+  'podcastArt',
+  'none',
+] as const;
+export const NotificationImageSlot = z.enum(NOTIFICATION_IMAGE_SLOTS);
+export type NotificationImageSlot = z.infer<typeof NotificationImageSlot>;
+
+/** Labels for the image pickers (in NOTIFICATION_IMAGE_SLOTS order). */
+export const NOTIFICATION_IMAGE_SLOT_LABELS: Record<NotificationImageSlot, string> = {
+  auto: 'Automatic',
+  poster: 'Poster',
+  backdrop: 'Backdrop',
+  logo: 'Logo',
+  banner: 'Banner',
+  albumCover: 'Album cover',
+  artistImage: 'Artist image',
+  bookCover: 'Book cover',
+  authorImage: 'Author image',
+  podcastArt: 'Podcast art',
+  none: 'No image',
+};
+
+/** Title, body and image of a chat / push message. Blank fields keep the built-in text. */
 export const NotificationMessageTemplate = z.object({
   title: z.string().max(500).optional(),
   body: z.string().max(4000).optional(),
+  image: NotificationImageSlot.optional(),
 });
 export type NotificationMessageTemplate = z.infer<typeof NotificationMessageTemplate>;
+
+/** How an email (SMTP or Resend) looks. Blank fields keep the built-in design and text. */
+export const NotificationEmailTemplate = z.object({
+  subject: z.string().max(500).optional(),
+  headline: z.string().max(500).optional(),
+  body: z.string().max(8000).optional(),
+  /** Image beside the text (default `auto`). */
+  image: NotificationImageSlot.optional(),
+  /** Wide image above the text (default `auto`: the backdrop, only when there is no side image). */
+  banner: NotificationImageSlot.optional(),
+  /** Show the detail table (quality, size, ...). Default true. */
+  showDetails: z.boolean().optional(),
+  /** Text of the link button (default "Open in Arclight"). */
+  buttonLabel: z.string().max(100).optional(),
+  /** Resend only: a Resend template id or alias; overrides the service's own templates map. */
+  resendTemplate: z.string().max(200).optional(),
+});
+export type NotificationEmailTemplate = z.infer<typeof NotificationEmailTemplate>;
+
+/** One event's templates: one per channel. */
+export const NotificationTemplateEntry = z.object({
+  message: NotificationMessageTemplate.optional(),
+  email: NotificationEmailTemplate.optional(),
+});
+export type NotificationTemplateEntry = z.infer<typeof NotificationTemplateEntry>;
+
+/** Keyed by event key (`import.movie`), event type (`import`) or `default`. */
+export const NotificationTemplateEntries = z.record(z.string().min(1).max(64), NotificationTemplateEntry);
+export type NotificationTemplateEntries = z.infer<typeof NotificationTemplateEntries>;
+
+/** GET /notification/template-library: the global templates, one entry per event key. */
+export type NotificationTemplateLibrary = NotificationTemplateEntries;
+
+/** Which template a service kind uses: email kinds an email template, raw kinds none. */
+export type NotificationChannel = 'email' | 'message' | 'raw';
+
+const EMAIL_KINDS: ReadonlySet<string> = new Set(['email', 'resend']);
+const RAW_KINDS: ReadonlySet<string> = new Set(['webhook', 'custom-script', 'mqtt', 'homeassistant', 'plex', 'jellyfin', 'emby']);
+
+/**
+ * The template channel of a service kind. Home Assistant counts as raw here; in its notify
+ * mode the agent still renders message templates it is given.
+ */
+export function channelOf(kind: string): NotificationChannel {
+  if (EMAIL_KINDS.has(kind)) return 'email';
+  if (RAW_KINDS.has(kind)) return 'raw';
+  return 'message';
+}
+
+// ---- event catalog ------------------------------------------------------------------------
+
+export const NOTIFICATION_EVENT_GROUPS = ['Movies', 'TV', 'Music', 'Audiobooks', 'Requests & issues', 'Downloads', 'System', 'Podcasts'] as const;
+export type NotificationEventGroup = (typeof NOTIFICATION_EVENT_GROUPS)[number];
+
+/** Media kind of a specific event key (`import.movie`). */
+export type NotificationEventMediaKind = 'movie' | 'episode' | 'series' | 'album' | 'artist' | 'book' | 'author';
+
+export interface NotificationCatalogEvent {
+  /** `import.movie`, or the bare event type (`requestCreated`). */
+  key: string;
+  label: string;
+  group: NotificationEventGroup;
+  /** The event type this key belongs to. */
+  eventType: string;
+  mediaKind?: NotificationEventMediaKind;
+}
+
+/** Media events split per kind: label per kind. */
+const MEDIA_EVENT_LABELS: Record<string, Partial<Record<NotificationEventMediaKind, string>>> = {
+  grab: { movie: 'Movie grabbed', episode: 'Episode grabbed', album: 'Album grabbed', book: 'Audiobook grabbed' },
+  import: { movie: 'Movie downloaded', episode: 'Episode downloaded', album: 'Album downloaded', book: 'Audiobook downloaded' },
+  upgrade: { movie: 'Movie upgraded', episode: 'Episode upgraded', album: 'Album upgraded', book: 'Audiobook upgraded' },
+  mediaAdded: { movie: 'Movie added to library', series: 'Show added to library', artist: 'Artist added to library', author: 'Author added to library' },
+  mediaDeleted: { movie: 'Movie removed', series: 'Show removed', artist: 'Artist removed', author: 'Author removed' },
+  fileDeleted: { movie: 'Movie file deleted', episode: 'Episode file deleted', album: 'Album file deleted', book: 'Audiobook file deleted' },
+};
+
+const KIND_GROUP: Record<NotificationEventMediaKind, NotificationEventGroup> = {
+  movie: 'Movies',
+  episode: 'TV',
+  series: 'TV',
+  album: 'Music',
+  artist: 'Music',
+  book: 'Audiobooks',
+  author: 'Audiobooks',
+};
+
+/** Event types that are one key each, with label and group. */
+const SINGLE_EVENTS: Array<[string, string, NotificationEventGroup]> = [
+  ['requestCreated', 'New request', 'Requests & issues'],
+  ['requestApproved', 'Request approved', 'Requests & issues'],
+  ['requestDeclined', 'Request declined', 'Requests & issues'],
+  ['requestAvailable', 'Request available', 'Requests & issues'],
+  ['issueCreated', 'New issue', 'Requests & issues'],
+  ['issueUpdated', 'Issue updated', 'Requests & issues'],
+  ['requestsDigest', 'Daily requests digest', 'Requests & issues'],
+  ['manualInteractionRequired', 'Download needs attention', 'Downloads'],
+  ['downloadStalled', 'Download stalled', 'Downloads'],
+  ['downloadRejected', 'Download rejected', 'Downloads'],
+  ['importProblem', 'Import problem', 'Downloads'],
+  ['downloadUpdate', 'Other download updates', 'Downloads'],
+  ['killSwitch', 'VPN kill switch paused downloads', 'Downloads'],
+  ['killSwitchResumed', 'VPN kill switch resumed', 'Downloads'],
+  ['rename', 'Files renamed', 'Downloads'],
+  ['fileTranscoded', 'File transcoded', 'Downloads'],
+  ['subtitleDownloaded', 'Subtitle downloaded', 'Downloads'],
+  ['healthIssue', 'Health issue', 'System'],
+  ['healthRestored', 'Health restored', 'System'],
+  ['healthScan', 'Library health scan', 'System'],
+  ['diskSpaceLow', 'Disk space low', 'System'],
+  ['applicationUpdate', 'Arclight updated', 'System'],
+  ['retention', 'Retention sweep', 'System'],
+  ['dailySummary', 'Daily summary', 'System'],
+  ['podcastEpisodes', 'New podcast episodes', 'Podcasts'],
+  ['podcastDownload', 'Podcast episode downloaded', 'Podcasts'],
+];
+
+/** Every event a notification can pick, grouped for the editor. */
+export const NOTIFICATION_EVENT_CATALOG: readonly NotificationCatalogEvent[] = [
+  ...Object.entries(MEDIA_EVENT_LABELS).flatMap(([eventType, kinds]) =>
+    (Object.entries(kinds) as Array<[NotificationEventMediaKind, string]>).map(([mediaKind, label]) => ({
+      key: `${eventType}.${mediaKind}`,
+      label,
+      group: KIND_GROUP[mediaKind],
+      eventType,
+      mediaKind,
+    })),
+  ),
+  ...SINGLE_EVENTS.map(([eventType, label, group]) => ({ key: eventType, label, group, eventType })),
+].sort((a, b) => NOTIFICATION_EVENT_GROUPS.indexOf(a.group) - NOTIFICATION_EVENT_GROUPS.indexOf(b.group));
+
+/** Event types split into per-kind keys (`grab` → `grab.movie`, ...). */
+export const NOTIFICATION_MEDIA_EVENT_TYPES: readonly string[] = Object.keys(MEDIA_EVENT_LABELS);
+
+/** Every key in the catalog, plus the bare media event types (which match every kind). */
+export const NOTIFICATION_EVENT_KEYS: readonly string[] = [...NOTIFICATION_EVENT_CATALOG.map((e) => e.key), ...NOTIFICATION_MEDIA_EVENT_TYPES];
+
+/** Kind used in event keys for a media event: `mediaAdded`/`mediaDeleted` name the show, artist and author. */
+export function mediaKindFor(eventType: string, mediaType: NotificationMediaType): NotificationEventMediaKind {
+  const whole = eventType === 'mediaAdded' || eventType === 'mediaDeleted';
+  switch (mediaType) {
+    case 'movie':
+      return 'movie';
+    case 'series':
+      return whole ? 'series' : 'episode';
+    case 'music':
+      return whole ? 'artist' : 'album';
+    case 'audiobook':
+      return whole ? 'author' : 'book';
+  }
+}
 
 /** Keyed by event type (`grab`, `requestApproved`, ...) or `default`. Validated by the api. */
 export const NotificationTemplates = z.record(z.string().min(1).max(64), NotificationMessageTemplate);
@@ -290,6 +479,10 @@ export const NotificationDelivery = z.object({
   test: z.boolean(),
   /** ISO-8601 */
   at: z.string(),
+  /** The service it went through (rule logs list several). */
+  serviceId: z.number().int().optional(),
+  /** The notification (rule) that sent it. */
+  ruleId: z.number().int().optional(),
 });
 export type NotificationDelivery = z.infer<typeof NotificationDelivery>;
 
@@ -303,11 +496,27 @@ export const NotificationTemplateMeta = z.object({
 });
 export type NotificationTemplateMeta = z.infer<typeof NotificationTemplateMeta>;
 
-/** POST /notification/preview: render a template against a sample event. */
+/**
+ * POST /notification/preview: render a template against a sample event. Send `eventKey`
+ * (`import.movie`, `requestCreated`, `default`) and `channel`; the older body shape with just
+ * `eventType` (and a message template) still works.
+ */
 export const NotificationPreviewRequest = z.object({
-  /** Event type, or `default` (previewed with a sample import). */
-  eventType: z.string().min(1).max(64),
-  template: NotificationMessageTemplate.default({}),
+  /** Event key from the catalog, an event type, or `default` (previewed with a sample import). */
+  eventKey: z.string().min(1).max(64).optional(),
+  /** Older name of `eventKey`. One of the two is required. */
+  eventType: z.string().min(1).max(64).optional(),
+  /** Which template `template` is. Default `message`. */
+  channel: z.enum(['email', 'message']).default('message'),
+  /** A message template (title, body, image) or an email template (subject, headline, body, ...). */
+  template: NotificationMessageTemplate.extend(NotificationEmailTemplate.shape).default({}),
+  /** A library item (movie, series, album or audiobook id) to preview with, from GET /notification/sample-items. */
+  sampleId: z.number().int().positive().optional(),
+  /**
+   * Library kind of `sampleId` for keys without a media kind (requests, health...): movie,
+   * series, album or book. Keys like `import.album` imply it.
+   */
+  sampleKind: z.enum(['movie', 'series', 'album', 'book']).optional(),
 });
 export type NotificationPreviewRequest = z.input<typeof NotificationPreviewRequest>;
 
@@ -317,12 +526,106 @@ export const NotificationPreview = z.object({
   body: z.string(),
   link: z.string().optional(),
   posterUrl: z.string().optional(),
+  /** The image the template's pick resolves to for this sample (absent: no image). */
+  imageUrl: z.string().optional(),
+  /** Email channel: the full email HTML (for a sandboxed iframe). */
+  html: z.string().optional(),
   /** Template syntax problem, when there is one (the defaults are shown instead). */
   error: z.string().optional(),
   /** Every simple variable with its value for the sample event. */
   values: z.record(z.string(), z.string()),
 });
 export type NotificationPreview = z.infer<typeof NotificationPreview>;
+export type NotificationPreviewResponse = NotificationPreview;
+
+/** Kinds of library item a preview can use. */
+export const NotificationSampleKind = z.enum(['movie', 'series', 'album', 'book']);
+export type NotificationSampleKind = z.infer<typeof NotificationSampleKind>;
+
+/** GET /notification/sample-items?kind=movie: up to 50 library items for the preview picker. */
+export interface NotificationSampleItem {
+  id: number;
+  title: string;
+  year?: number;
+  /** Album / book: the artist or author. */
+  subtitle?: string;
+}
+
+/** A template variable with the editor group it is listed under. */
+export interface NotificationTemplateVariable {
+  name: string;
+  description: string;
+  group: 'Media' | 'Artwork' | 'Download' | 'Request' | 'System';
+}
+
+/** Built-in text of one event, so the editor can show what it looks like without a template. */
+export interface NotificationTemplateDefault {
+  message: { title: string; body: string };
+  email: { subject: string; headline: string; body: string };
+}
+
+/** GET /notification/catalog. */
+export interface NotificationCatalog {
+  events: NotificationCatalogEvent[];
+  groups: NotificationEventGroup[];
+  variables: NotificationTemplateVariable[];
+  imageSlots: Array<{ slot: NotificationImageSlot; label: string }>;
+  /** Keyed by event key (and `default`). */
+  defaults: Record<string, NotificationTemplateDefault>;
+}
+
+// ---- notifications (rules) -------------------------------------------------------------------
+
+/**
+ * A notification: which events go to which services, with filters, quiet hours and optional
+ * per-event template overrides (the template library applies otherwise).
+ */
+export const NotificationRule = z.object({
+  id: z.number().int(),
+  name: z.string(),
+  enabled: z.boolean(),
+  /** Event keys (`import.movie`) or bare event types (`import`: every kind). */
+  events: z.array(z.string()),
+  /** Services (GET /notification) this notification sends through. */
+  serviceIds: z.array(z.number().int()),
+  filters: NotificationFilters,
+  /** Tag ids. Empty: all media. Otherwise only media sharing a tag (non-media events always pass). */
+  tags: z.array(z.number().int()),
+  /** Send health Warnings too (Errors are always sent). */
+  includeHealthWarnings: z.boolean(),
+  /** Hold non-urgent alerts during quiet hours and send them as one batch afterwards. */
+  respectQuietHours: z.boolean(),
+  /** Own quiet hours; null follows the global quiet hours. */
+  quietHours: QuietHoursSettings.nullable(),
+  /** Overrides of the template library, keyed by event key, event type or `default`. Usually empty. */
+  templates: NotificationTemplateEntries,
+  status: NotificationDeliveryStatus,
+  addedAt: z.string(),
+  updatedAt: z.string(),
+});
+export type NotificationRule = z.infer<typeof NotificationRule>;
+
+/** POST /notification/rule and PUT /notification/rule/:id body. */
+export const NotificationRuleInput = z.object({
+  name: z.string().trim().min(1).max(100),
+  enabled: z.boolean().default(true),
+  events: z.array(z.string().min(1).max(64)).max(200).default([]),
+  serviceIds: z.array(z.number().int().positive()).max(100).default([]),
+  filters: NotificationFilters.default(NotificationFilters.parse({})),
+  tags: z.array(z.number().int()).default([]),
+  includeHealthWarnings: z.boolean().default(false),
+  respectQuietHours: z.boolean().default(true),
+  quietHours: QuietHoursSettings.nullable().default(null),
+  templates: NotificationTemplateEntries.default({}),
+});
+export type NotificationRuleInput = z.infer<typeof NotificationRuleInput>;
+export type NotificationRuleInputRaw = z.input<typeof NotificationRuleInput>;
+
+/** POST /notification/rule/:id/test: one result per service. */
+export const NotificationRuleTestResult = z.array(
+  NotificationTestResult.extend({ serviceId: z.number().int(), name: z.string() }),
+);
+export type NotificationRuleTestResult = z.infer<typeof NotificationRuleTestResult>;
 
 // ---- personal destinations ------------------------------------------------------------------
 
