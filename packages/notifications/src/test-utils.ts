@@ -173,6 +173,7 @@ export const MINIMAL_SETTINGS: Record<NotificationAgentKind, Record<string, unkn
   apprise: { serverUrl: 'http://apprise.example.com:8000', configKey: 'arclight' },
   notifiarr: { apiKey: 'notifiarr-api-key', channelId: '123456789012345678' },
   lunasea: { webhookUrl: 'https://notify.lunasea.app/v1/custom/user/abcdefghijkl' },
+  resend: { apiKey: 're_test_key', from: 'mt@example.com', to: ['ops@example.org'] },
 };
 
 /** A fetch responder that answers like each service does on success. */
@@ -186,6 +187,7 @@ export function serviceResponder(call: RecordedCall): { status: number; body?: s
   if (url.hostname === 'joinjoaomgcd.appspot.com') return { status: 200, json: { success: true } };
   if (url.hostname === 'api.simplepush.io') return { status: 200, json: { status: 'OK' } };
   if (url.hostname === 'api.prowlapp.com') return { status: 200, body: '<?xml version="1.0"?><prowl><success code="200" remaining="999"/></prowl>' };
+  if (url.hostname === 'api.resend.com') return { status: 200, json: { id: '49a3999c-0ce1-4ea6-ab68-afcd6dc2e794' } };
   if (url.hostname === 'api.twilio.com') return { status: 201, json: { sid: 'SM1' } };
   if (url.pathname.includes('/send/m.room.message/')) return { status: 200, json: { event_id: '$1' } };
   return { status: 200, json: {} };

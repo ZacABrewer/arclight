@@ -82,7 +82,15 @@ describe('templates reach every messaging agent', () => {
       });
       if (!agent.supportedEvents.has('grab') || kind === 'custom-script' || kind === 'email' || kind === 'plex' || kind === 'jellyfin') return;
       await agent.send(GRAB);
-      const sent = http.calls.map((c) => decodeURIComponent(`${c.url} ${JSON.stringify(c.headers)} ${c.body ?? ''}`.replace(/\+/g, ' '))).join('\n') + mqtt.published.map((p) => p.payload).join('\n');
+      // HTML bodies (Resend) hold "%" signs that are not URI escapes.
+      const decode = (s: string) => {
+        try {
+          return decodeURIComponent(s);
+        } catch {
+          return s;
+        }
+      };
+      const sent = http.calls.map((c) => decode(`${c.url} ${JSON.stringify(c.headers)} ${c.body ?? ''}`.replace(/\+/g, ' '))).join('\n') + mqtt.published.map((p) => p.payload).join('\n');
       if (kind === 'webhook' || kind === 'emby') return; // raw event JSON / server notification
       expect(sent.replace(/\\/g, '')).toContain('TPL-BODY WEBDL-1080p');
     });

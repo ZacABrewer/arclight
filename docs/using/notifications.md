@@ -55,6 +55,7 @@ You can have as many connections as you like, of the same type or different ones
 | [Notifiarr](#notifiarr) | A Discord channel through Notifiarr | API key and channel ID |
 | [LunaSea](#lunasea) | The LunaSea app | The custom notification URL |
 | [Email](#email) | One or more addresses over SMTP | An SMTP server |
+| [Resend](#resend) | One or more addresses through Resend, with your own Resend templates if you like | A Resend API key and a verified domain |
 | [Webhook](#webhook) | Any URL, as a JSON event or your own body | A URL |
 | [Custom Script](#custom-script) | A program on the Arclight machine | The script path |
 | Jellyfin, Emby, Plex | Rescans a media server library | See [Media servers](media-servers.md) |
@@ -233,6 +234,63 @@ Notifiarr relays an embed from its own bot to a Discord channel (passthrough).
 - **Username** and **Password** (blank means no authentication).
 - **From**, **To**, **CC**, **BCC**.
 - **Subject prefix** (`[Arclight]`).
+- **Format** (html): **html** sends Arclight's designed email, with a plain-text copy for mail apps that do not show HTML. **text** sends plain text only.
+
+The HTML email has a header in the event's colour (blue for news, green for imports, purple for upgrades, amber for warnings, red for errors), the poster or fanart, the headline and text, a table of details (quality, size, indexer and so on), and buttons: **Open in Arclight** when Settings > General has an application URL, plus **Approve** and **Decline** on request emails. Your [message templates](#message-templates) still apply: a custom title or body shows up in the email.
+
+Any SMTP service works. To use Resend over SMTP: host `smtp.resend.com`, port 465 with Security **TLS** (or 587 with **STARTTLS**), username `resend`, and a Resend API key as the password. The From address must be on a domain you verified in Resend. To design your own emails in Resend, use the [Resend](#resend) connection instead.
+
+### Resend
+
+Sends email through [Resend](https://resend.com)'s API. Each event goes out with a template you designed and published in Resend, or, for events without one, as Arclight's built-in HTML email (the same design as the [Email](#email) connection).
+
+- **API key** (required): a Resend API key with sending access.
+- **From** (required): an address on a domain you verified in Resend.
+- **To** (required, at most 50), **CC**, **BCC**, **Reply to**.
+- **Subject prefix** (`[Arclight]`).
+- **Templates**: the Resend template ID or alias for each event. The key is an event type (`grab`, `import`, `upgrade`, `healthIssue`, `requestAvailable`, ... as listed under [Events](#events-notify-on)) or `default` for every event without its own. Leave it empty to send only Arclight's built-in email.
+- **Use the template's subject** (off): when on, the subject line comes from the Resend template instead of Arclight's "[Arclight] Movie Imported: Title (Year)". The template then needs a default subject.
+
+To set it up:
+
+1. In Resend, add and verify your domain. Resend shows a few DNS records (SPF, DKIM and optionally DMARC) to add where your domain's DNS is hosted.
+2. Create an API key with **Sending access**.
+3. Optional: build templates in Resend's template editor and **publish** them. Only published templates can be used. Give each one an alias, such as `arclight-import`, so you can change the template without changing Arclight.
+4. Add a **Resend** connection in Arclight, choose its events, and press **Test**. The test is sent with the `default` template if you set one.
+
+#### Template variables
+
+Arclight sends every variable below with every templated email, blank when an event has no value for it. In the Resend editor, type `{{` to insert one; in HTML they are written in triple braces, for example `{{{MEDIA_TITLE}}}`. Long values are cut at 2,000 characters (Resend's limit).
+
+| Variable | What it holds |
+|---|---|
+| `INSTANCE_NAME` | Name of this Arclight instance |
+| `APPLICATION_URL` | Public URL of this Arclight |
+| `EVENT_TYPE` | Event type, e.g. `grab` or `requestApproved` |
+| `TIMESTAMP` | When it happened (ISO-8601) |
+| `SUBJECT` | What happened, e.g. "Episode Grabbed" |
+| `TITLE` | Headline (title, year, episode); your message template's title if you set one |
+| `BODY` | Message text; your message template's body if you set one |
+| `SEVERITY` | `info`, `success`, `upgrade`, `warning` or `error` |
+| `LINK` | Link to the item |
+| `POSTER_URL`, `FANART_URL` | Poster and fanart image URLs |
+| `MEDIA_TITLE`, `MEDIA_YEAR`, `MEDIA_TYPE` | Series, movie, artist or author name; release year; `series`, `movie`, `music` or `audiobook` |
+| `OVERVIEW` | Plot overview |
+| `EPISODE`, `EPISODE_TITLE` | Episode label (S01E02-E03) and episode title(s) |
+| `ALBUM`, `BOOK` | Album title (music), book title (audiobooks) |
+| `QUALITY`, `SIZE` | Quality (WEBDL-1080p) and size (1.4 GB) |
+| `RELEASE_TITLE`, `RELEASE_GROUP`, `INDEXER`, `DOWNLOAD_CLIENT` | Release details |
+| `REQUESTED_BY`, `REASON` | Who requested it; the decline reason |
+| `ISSUE_TYPE`, `ISSUE_MESSAGE` | Issue type and the report or new comment |
+| `HEALTH_MESSAGE` | Health check message |
+| `NEW_VERSION` | New version (application update) |
+| `MESSAGE` | Free-form message the event carries |
+| `FIELDS_TEXT` | Every detail line as "Name: value" |
+| `ACTION_LABEL`, `ACTION_URL` | The first action button, e.g. **Approve** on a new request |
+
+Resend refuses a send when the template uses a variable that has no value and no fallback, so give optional variables (such as `POSTER_URL` or `REASON`) a fallback value in Resend, or design around blanks.
+
+Request emails to your users ("your request is available") and the [weekly newsletter](#weekly-newsletter) can also go through a Resend connection. Those always use Arclight's built-in design.
 
 ### Webhook
 
@@ -476,7 +534,7 @@ Notes: browser push needs HTTPS (or `localhost`). Arclight only accepts subscrip
 
 Arclight can email a weekly "recently added" newsletter: the movies and episodes whose files arrived in the last seven days, with posters, grouped per series. Set it up in **Settings > Stats & collections > Newsletter**:
 
-1. Add an **Email** connection first. Its SMTP server sends the newsletter.
+1. Add an **Email** or **Resend** connection first. It sends the newsletter. Through Resend, a long list of users goes out in batches of 50 Bcc addresses (with the sender address in To).
 2. Turn on **Newsletter**, choose the email connection and when it goes out (weekday and hour, server time).
 3. Choose the recipients: **the connection's recipients** (its To, Cc and Bcc) or **all users with an email address** (sent as Bcc, so nobody sees the others). A user is left out when their account has the `newsletterOptOut` setting.
 4. Check the preview (subject, recipient count and the rendered email) and press **Send now** to try it.

@@ -42,6 +42,7 @@ export const NotificationImplementation = z.enum([
   'apprise',
   'notifiarr',
   'lunasea',
+  'resend',
 ]);
 export type NotificationImplementation = z.infer<typeof NotificationImplementation>;
 

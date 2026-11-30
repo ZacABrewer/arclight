@@ -1,4 +1,4 @@
-import { and, eq } from 'drizzle-orm';
+import { and, eq, inArray } from 'drizzle-orm';
 import {
   createAgent,
   testEvent,
@@ -24,7 +24,7 @@ import { allUserRows, findUserRow, requestSettingsOf, userPermissions, type User
 //
 // Personal agents: every user may configure a Discord webhook, a Telegram chat id (sent
 // through the bot of the first enabled Telegram connection) and an email address (sent with
-// the SMTP settings of the first enabled email connection) in `settings.notifications`.
+// the first enabled Email or Resend connection) in `settings.notifications`.
 // System connections additionally receive every event through the notifications module's
 // dispatcher, filtered there by each connection's onRequest*/onIssue* flags (sitewide
 // notifications). The daily digest goes to system connections only.
@@ -381,16 +381,28 @@ export class RequestNotifier {
       out.push({
         agent: 'email',
         build: () => {
-          const conn = this.connection('email');
+          // The first enabled Email (SMTP) or Resend connection carries it.
+          const conn = this.emailConnection();
           if (!conn) throw new Error('no enabled email connection to send through');
-          return this.agentFactory('email', { ...conn, to: [email], cc: [], bcc: [] });
+          return this.agentFactory(conn.kind, { ...conn.settings, to: [email], cc: [], bcc: [] });
         },
       });
     }
     return out;
   }
 
-  private connection(kind: 'telegram' | 'email'): Record<string, unknown> | undefined {
+  private emailConnection(): { kind: 'email' | 'resend'; settings: Record<string, unknown> } | undefined {
+    const row = this.db
+      .select()
+      .from(notifications)
+      .where(and(inArray(notifications.implementation, ['email', 'resend']), eq(notifications.enabled, true)))
+      .orderBy(notifications.id)
+      .limit(1)
+      .get();
+    return row ? { kind: row.implementation as 'email' | 'resend', settings: row.settings } : undefined;
+  }
+
+  private connection(kind: 'telegram'): Record<string, unknown> | undefined {
     return this.db
       .select()
       .from(notifications)

@@ -695,6 +695,7 @@ export const NOTIFICATION_AGENT_KINDS = [
   'apprise',
   'notifiarr',
   'lunasea',
+  'resend',
 ] as const;
 export type NotificationAgentKind = (typeof NOTIFICATION_AGENT_KINDS)[number];
 
