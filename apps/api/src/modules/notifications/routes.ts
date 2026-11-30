@@ -5,6 +5,11 @@ import {
   NotificationInput,
   NotificationPreview,
   NotificationPreviewRequest,
+  NotificationRule,
+  NotificationRuleInput,
+  NotificationRuleTestResult,
+  NotificationTemplateEntries,
+  NotificationTemplateEntry,
   NotificationTemplateMeta,
   NotificationSchema,
   NotificationsErrorResponse,
@@ -24,6 +29,9 @@ import type { ZodTypeProvider } from 'fastify-type-provider-zod';
 import { NotificationsError, type NotificationsErrorCode, type NotificationsService } from './service.js';
 
 const IdParams = z.object({ id: z.coerce.number().int().min(1) });
+const KeyParams = z.object({ key: z.string().min(1).max(64) });
+const SampleQuery = z.object({ kind: z.string().default('movie') });
+const SampleItems = z.array(z.object({ id: z.number().int(), title: z.string(), year: z.number().int().optional(), subtitle: z.string().optional() }));
 const DestinationParams = z.object({ id: z.coerce.number().int().min(1), destinationId: z.coerce.number().int().min(1) });
 const portal = { access: { portal: true } } as const;
 
@@ -91,6 +99,82 @@ export function notificationsRoutes(
       { config: { access: { portal: true } }, schema: { body: NotificationPreviewRequest, response: { 200: NotificationPreview, ...errors } } },
       async (req) => service.preview(req.body),
     );
+
+    // ---- event catalog, template library, preview samples (admin) ----
+
+    app.get('/notification/catalog', async () => service.catalog());
+
+    app.get(
+      '/notification/sample-items',
+      { schema: { querystring: SampleQuery, response: { 200: SampleItems, ...errors } } },
+      async (req) => service.sampleItems(req.query.kind),
+    );
+
+    app.get(
+      '/notification/template-library',
+      { schema: { response: { 200: NotificationTemplateEntries } } },
+      async () => service.templateLibrary(),
+    );
+
+    app.put(
+      '/notification/template-library/:key',
+      { schema: { params: KeyParams, body: NotificationTemplateEntry, response: { 200: NotificationTemplateEntry, ...errors } } },
+      async (req) => service.putLibraryTemplate(req.params.key, req.body),
+    );
+
+    app.delete(
+      '/notification/template-library/:key',
+      { schema: { params: KeyParams, response: { 204: z.null(), ...errors } } },
+      async (req, reply) => {
+        service.deleteLibraryTemplate(req.params.key);
+        return reply.code(204).send(null);
+      },
+    );
+
+    // ---- notifications (rules): which events go to which services ----
+
+    app.get('/notification/rule', { schema: { response: { 200: z.array(NotificationRule) } } }, async () => service.listRules());
+
+    app.post(
+      '/notification/rule',
+      { schema: { body: NotificationRuleInput, response: { 201: NotificationRule, ...errors } } },
+      async (req, reply) => reply.code(201).send(service.createRule(req.body)),
+    );
+
+    app.get(
+      '/notification/rule/:id',
+      { schema: { params: IdParams, response: { 200: NotificationRule, ...errors } } },
+      async (req) => service.getRule(req.params.id),
+    );
+
+    app.put(
+      '/notification/rule/:id',
+      { schema: { params: IdParams, body: NotificationRuleInput, response: { 200: NotificationRule, ...errors } } },
+      async (req) => service.updateRule(req.params.id, req.body),
+    );
+
+    app.delete(
+      '/notification/rule/:id',
+      { schema: { params: IdParams, response: { 204: z.null(), ...errors } } },
+      async (req, reply) => {
+        service.deleteRule(req.params.id);
+        return reply.code(204).send(null);
+      },
+    );
+
+    app.post(
+      '/notification/rule/:id/test',
+      { schema: { params: IdParams, response: { 200: NotificationRuleTestResult, ...errors } } },
+      async (req) => service.testRule(req.params.id),
+    );
+
+    app.get(
+      '/notification/rule/:id/deliveries',
+      { schema: { params: IdParams, response: { 200: z.array(NotificationDelivery), ...errors } } },
+      async (req) => service.ruleDeliveries(req.params.id),
+    );
+
+    // ---- services (connections) ----
 
     app.get(
       '/notification/:id/deliveries',

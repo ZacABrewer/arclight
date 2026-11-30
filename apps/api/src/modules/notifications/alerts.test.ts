@@ -260,7 +260,8 @@ describe('quiet hours', () => {
     expect(updated.respectQuietHours).toBe(false);
     expect(updated.onDailySummary).toBe(false);
     const template = service.schemas().find((s) => s.implementation === 'discord')!.template;
-    expect(template).toMatchObject({ respectQuietHours: true, onDownloadStalled: true, onKillSwitch: true, onDailySummary: true });
+    // Services no longer pick events (notifications do): a new service starts with every trigger off.
+    expect(template).toMatchObject({ respectQuietHours: true, onDownloadStalled: false, onKillSwitch: false, onDailySummary: false, onGrab: false });
     const plex = service.schemas().find((s) => s.implementation === 'plex')!;
     expect(plex.supportsOnDownloadStalled).toBe(false);
   });

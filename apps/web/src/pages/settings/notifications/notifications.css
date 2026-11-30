@@ -14,3 +14,24 @@
   .al-chooser { grid-template-columns: minmax(0, 1fr); }
   .al-event-flags .al-choice { min-height: 44px; }
 }
+
+/* Page tabs, service badges and chips, the event picker. */
+.al-notify-page-tabs > .al-tabpanel { padding-top: 20px; display: flex; flex-direction: column; gap: 24px; min-width: 0; }
+.al-notify-intro { margin: 0 0 12px; }
+.al-chooser__top { display: inline-flex; align-items: center; gap: 8px; }
+.al-service-line { display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.al-service-badge { display: inline-flex; align-items: center; justify-content: center; flex: none; width: 22px; height: 22px; border: 1px solid var(--al-line-2); background: var(--al-well-2); color: var(--al-text-2); font-family: var(--al-mono); font-size: 10px; font-weight: 600; }
+.al-service-badge--email { border-color: var(--al-cyan); color: var(--al-text-1); }
+.al-service-badge--raw { color: var(--al-text-4); }
+.al-service-picker { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.al-service-chip { display: inline-flex; align-items: center; gap: 6px; min-height: 32px; }
+.al-service-chip .al-service-badge { width: 18px; height: 18px; font-size: 9px; }
+.al-service-chip__off { color: var(--al-text-4); font-size: 11px; }
+.al-service-chip--add { border-style: dashed; min-height: 32px; }
+.al-event-picker { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+.al-event-group { gap: 8px; padding-top: 4px; border-top: 1px solid var(--al-line-1, var(--al-line-2)); }
+.al-event-group__head { padding: 8px 0 0; font-weight: 600; color: var(--al-text-1); }
+
+@media (max-width: 767px) {
+  .al-service-chip, .al-service-chip--add { min-height: 44px; }
+}

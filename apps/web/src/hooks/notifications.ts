@@ -1,6 +1,13 @@
 import { useQuery } from '@tanstack/react-query';
-import type { NotificationPreviewRequest } from '@arclight/shared';
-import { notificationsApi, personalDestinationsApi, type PersonalDestinationBody } from '../api/notifications.js';
+import type { NotificationPreviewRequest, NotificationSampleKind, NotificationTemplateEntry } from '@arclight/shared';
+import {
+  notificationRulesApi,
+  notificationsApi,
+  notificationTemplateLibraryApi,
+  personalDestinationsApi,
+  type NotificationRuleBody,
+  type PersonalDestinationBody,
+} from '../api/notifications.js';
 import { settingsKeys, useInvalidatingMutation } from './settings-keys.js';
 import { t } from '../i18n/index.js';
 
@@ -10,6 +17,12 @@ export const notificationKeys = {
   deliveries: (id: number) => [...settingsKeys.notifications, 'deliveries', id] as const,
   templateMeta: ['notification-templates'] as const,
   preview: (body: NotificationPreviewRequest) => ['notification-preview', body] as const,
+  // Rules sit under the connection list key: deleting a service changes their serviceIds.
+  rules: [...settingsKeys.notifications, 'rules'] as const,
+  ruleDeliveries: (id: number) => [...settingsKeys.notifications, 'rules', 'deliveries', id] as const,
+  catalog: ['notification-catalog'] as const,
+  library: ['notification-template-library'] as const,
+  samples: (kind: NotificationSampleKind) => ['notification-samples', kind] as const,
   personalAll: (userId: number) => ['notification-destinations', userId] as const,
   personalOptions: (userId: number) => ['notification-destinations', userId, 'options'] as const,
   personalList: (userId: number) => ['notification-destinations', userId, 'list'] as const,
@@ -38,6 +51,60 @@ export function useNotificationPreview(body: NotificationPreviewRequest | null) 
     retry: false,
     placeholderData: (prev) => prev,
   });
+}
+
+export function useNotificationRules() {
+  return useQuery({ queryKey: notificationKeys.rules, queryFn: notificationRulesApi.list, retry: false });
+}
+
+export function useSaveNotificationRule() {
+  return useInvalidatingMutation(
+    ({ id, body }: { id?: number | undefined; body: NotificationRuleBody }) => (id ? notificationRulesApi.update(id, body) : notificationRulesApi.create(body)),
+    [notificationKeys.rules],
+    { silent: true },
+  );
+}
+
+export function useDeleteNotificationRule() {
+  return useInvalidatingMutation((id: number) => notificationRulesApi.remove(id), [notificationKeys.rules], { errorTitle: t('notify.rules.couldNotDelete') });
+}
+
+export function useNotificationRuleDeliveries(id: number | null) {
+  return useQuery({
+    queryKey: notificationKeys.ruleDeliveries(id ?? 0),
+    queryFn: () => notificationRulesApi.deliveries(id!),
+    enabled: id !== null,
+    retry: false,
+  });
+}
+
+/** Event catalog, variables and built-in text; static for the life of the page. */
+export function useNotificationCatalog() {
+  return useQuery({ queryKey: notificationKeys.catalog, queryFn: notificationsApi.catalog, retry: false, staleTime: Infinity });
+}
+
+export function useNotificationSampleItems(kind: NotificationSampleKind | null) {
+  return useQuery({
+    queryKey: notificationKeys.samples(kind ?? 'movie'),
+    queryFn: () => notificationsApi.sampleItems(kind!),
+    enabled: kind !== null,
+    retry: false,
+    staleTime: 60_000,
+  });
+}
+
+export function useTemplateLibrary() {
+  return useQuery({ queryKey: notificationKeys.library, queryFn: notificationTemplateLibraryApi.get, retry: false });
+}
+
+/** Save one event's library entry; `null` resets it to the built-in design. */
+export function useSaveTemplateLibraryEntry() {
+  return useInvalidatingMutation(
+    ({ key, entry }: { key: string; entry: NotificationTemplateEntry | null }) =>
+      entry ? notificationTemplateLibraryApi.save(key, entry) : notificationTemplateLibraryApi.reset(key),
+    [notificationKeys.library],
+    { silent: true },
+  );
 }
 
 export function usePersonalDestinationOptions(userId: number) {

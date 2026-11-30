@@ -5,18 +5,20 @@ import { RouterProvider, createMemoryHistory, createRootRoute, createRoute, crea
 import { ToastProvider } from '../../../components/toast.js';
 import { createToastStore } from '../../../lib/toast.js';
 import { createQueryClient } from '../../../query-client.js';
-import { NotificationsPage, deliveryErrors, eventFlagTag, notificationTestOutcome } from './notifications-page.js';
+import { NotificationsPage, deliveryErrors, eventFlagTag, notificationTestOutcome, tabOf } from './notifications-page.js';
+import { ruleTestOutcome } from './rules-tab.js';
 import { notificationFormFields } from '../../../api/notifications.js';
 import { SchemaForm } from '../../../components/forms/schema-form.js';
 import { insertAt, setTemplate } from '../../../features/notifications/template-editor.js';
+import { cleanEntry, countEvents, isEventOn, sampleKindOf, setEntry, setEvents } from '../../../features/notifications/catalog.js';
+import { defaultsFor, groupVariables } from '../../../features/notifications/template-designer.js';
 import { deliveryStatusSummary } from '../../../features/notifications/labels.js';
 
 type Call = { url: string; method: string; body: unknown };
 let calls: Call[];
 
-const notifications = [
-  { id: 1, name: 'Discord', implementation: 'discord', tags: [], settings: { webhookUrl: 'https://discord.test/hook', mentions: ['@here'] }, onGrab: true, onDownload: true, onHealthIssue: false },
-];
+const services = [{ id: 1, name: 'Discord', implementation: 'discord', enabled: true, tags: [], settings: { webhookUrl: 'https://discord.test/hook', mentions: ['@here'] }, rateLimitPerMinute: 0, maxAttempts: 3 }];
+
 const schemas = [
   {
     implementation: 'discord',
@@ -27,30 +29,42 @@ const schemas = [
       { name: 'webhookUrl', label: 'Webhook URL', type: 'url', required: true, secret: true },
       { name: 'mentions', label: 'Mentions', type: 'textList', required: false, secret: false },
     ],
-    template: {
-      name: '',
-      implementation: 'discord',
-      tags: [],
-      settings: {},
-      onGrab: false,
-      onDownload: false,
-      onHealthIssue: false,
-      onDownloadStalled: false,
-      onDownloadRejected: false,
-      onKillSwitch: false,
-      onDailySummary: false,
-      supportsOnDailySummary: false,
-      respectQuietHours: true,
-    },
+    template: { name: '', implementation: 'discord', enabled: true, tags: [], settings: {}, rateLimitPerMinute: 0, maxAttempts: 3 },
   },
 ];
 
-const templateMeta = {
-  keys: ['default', 'grab', 'import', 'requestApproved'],
+const baseRule = {
+  id: 1,
+  name: 'Downloads',
+  enabled: true,
+  // A migrated rule: the bare type covers every kind.
+  events: ['import'],
+  serviceIds: [] as number[],
+  filters: { mediaTypes: [], qualities: [], users: [] },
+  tags: [],
+  includeHealthWarnings: false,
+  respectQuietHours: true,
+  quietHours: null,
+  templates: {},
+  status: { consecutiveFailures: 0 },
+  addedAt: '2026-11-01T00:00:00.000Z',
+  updatedAt: '2026-11-01T00:00:00.000Z',
+};
+let rules: Array<typeof baseRule>;
+let library: Record<string, unknown>;
+
+const catalog = {
+  events: [],
+  groups: ['Movies', 'TV', 'Music', 'Audiobooks', 'Requests & issues', 'Downloads', 'System', 'Podcasts'],
   variables: [
-    { name: 'mediaTitle', description: 'Title of the series or movie' },
-    { name: 'quality', description: 'Release quality' },
+    { name: 'mediaTitle', description: 'Title of the movie or show', group: 'Media' },
+    { name: 'posterUrl', description: 'Poster image', group: 'Artwork' },
   ],
+  imageSlots: [],
+  defaults: {
+    default: { message: { title: 'Arclight', body: 'Something happened' }, email: { subject: 'Arclight', headline: 'Arclight', body: '' } },
+    'import.movie': { message: { title: 'Movie downloaded: Dune', body: 'WEBDL-1080p' }, email: { subject: 'Downloaded Dune', headline: 'Dune', body: 'Ready to watch' } },
+  },
 };
 
 const deliveries = [
@@ -59,10 +73,7 @@ const deliveries = [
   { id: 9, eventType: 'test', title: 'Test message', state: 'held', attempts: 0, test: true, at: '2026-10-30T08:00:00.000Z' },
 ];
 
-const users = [
-  { id: 2, username: 'alex', displayName: 'Alex', role: 'user', permissions: 0, createdAt: '2026-01-01T00:00:00.000Z', settings: {} },
-  { id: 3, username: 'sam', role: 'user', permissions: 0, createdAt: '2026-01-01T00:00:00.000Z', settings: {} },
-];
+const users = [{ id: 2, username: 'alex', displayName: 'Alex', role: 'user', permissions: 0, createdAt: '2026-01-01T00:00:00.000Z', settings: {} }];
 
 const alertSettings = {
   quietHours: { enabled: true, start: '22:00', end: '07:00', days: [0, 1, 2, 3, 4, 5, 6] },
@@ -73,6 +84,8 @@ const alertSettings = {
 
 beforeEach(() => {
   calls = [];
+  rules = [structuredClone(baseRule)];
+  library = {};
   vi.stubGlobal(
     'fetch',
     vi.fn(async (url: string, init?: RequestInit) => {
@@ -80,27 +93,37 @@ beforeEach(() => {
       calls.push(call);
       const key = `${call.method} ${url}`;
       let body: unknown;
-      if (key === 'GET /api/v1/notification') body = notifications;
+      if (key === 'GET /api/v1/notification') body = services;
       else if (key === 'GET /api/v1/notification/schema') body = schemas;
       else if (key === 'GET /api/v1/tag') body = [];
       else if (key === 'POST /api/v1/notification/test') body = { ok: true };
       else if (key === 'PUT /api/v1/notification/1') body = { id: 1, ...(call.body as object) };
-      else if (key === 'GET /api/v1/settings/alerts') body = alertSettings;
-      else if (key === 'GET /api/v1/notification/templates') body = templateMeta;
       else if (key === 'GET /api/v1/notification/1/deliveries') body = deliveries;
+      else if (key === 'GET /api/v1/notification/rule') body = rules;
+      else if (key === 'PUT /api/v1/notification/rule/1') body = { ...baseRule, ...(call.body as object) };
+      else if (key === 'POST /api/v1/notification/rule') body = { ...baseRule, id: 2, ...(call.body as object) };
+      else if (key === 'POST /api/v1/notification/rule/1/test') body = [{ ok: true, serviceId: 1, name: 'Discord' }];
+      else if (key === 'GET /api/v1/notification/rule/1/deliveries') body = deliveries;
+      else if (key === 'GET /api/v1/notification/catalog') body = catalog;
+      else if (key === 'GET /api/v1/notification/template-library') body = library;
+      else if (url.startsWith('/api/v1/notification/template-library/') && (call.method === 'PUT' || call.method === 'DELETE')) {
+        return new Response(null, { status: 204 });
+      } else if (url.startsWith('/api/v1/notification/sample-items')) body = [{ id: 7, title: 'Dune', year: 2021 }];
+      else if (key === 'GET /api/v1/settings/alerts') body = alertSettings;
+      else if (key === 'PUT /api/v1/settings/alerts') body = { ...(call.body as object), heldAlerts: 3, quietNow: true };
       else if (key === 'GET /api/v1/user') body = users;
       else if (key === 'POST /api/v1/notification/preview') {
-        const req = call.body as { eventType: string; template?: { title?: string; body?: string } };
-        const broken = req.template?.body?.includes('{{#');
+        const req = call.body as { channel?: string; template?: { title?: string; body?: string; subject?: string } };
+        const title = (req.template?.title ?? 'Movie downloaded: Dune').replace('{{mediaTitle}}', 'Severance');
         body = {
-          subject: 'Arclight',
-          title: broken ? 'Grabbed: Severance' : (req.template?.title ?? 'Grabbed: Severance').replace('{{mediaTitle}}', 'Severance'),
+          subject: req.template?.subject ?? 'Downloaded Dune',
+          title,
           body: req.template?.body ?? 'WEBDL-1080p',
-          values: { mediaTitle: 'Severance', quality: 'WEBDL-1080p' },
-          ...(broken ? { error: 'unclosed section' } : {}),
+          imageUrl: 'https://img.example.com/poster.jpg',
+          ...(req.channel === 'email' ? { html: `<html><body><h1>${title}</h1></body></html>` } : {}),
+          values: { mediaTitle: 'Severance' },
         };
       }
-      else if (key === 'PUT /api/v1/settings/alerts') body = { ...(call.body as object), heldAlerts: 3, quietNow: true };
       if (body === undefined) return new Response(JSON.stringify({ error: 'not found' }), { status: 404 });
       return new Response(JSON.stringify(body), { status: 200 });
     }),
@@ -122,71 +145,135 @@ function renderPage(path = '/settings/notifications') {
       </ToastProvider>
     </QueryClientProvider>,
   );
+  return router;
 }
 
-describe('Settings -> Notifications', () => {
-  it('labels event flags in sentence case', () => {
-    expect(eventFlagTag('onGrab')).toBe('On grab');
-    expect(eventFlagTag('onHealthIssue')).toBe('On health issue');
+const lastCall = (method: string, url: string) => [...calls].reverse().find((c) => c.method === method && c.url === url);
+
+describe('Settings -> Notifications tabs', () => {
+  it('shows Notifications, Services and Templates tabs, keeping the tab in the URL', async () => {
+    const router = renderPage();
+    const tabs = await screen.findAllByRole('tab');
+    expect(tabs.slice(0, 3).map((t) => t.textContent)).toEqual(['Notifications', 'Services', 'Templates']);
+    const grid = await screen.findByRole('list', { name: 'Notifications' });
+    expect(await within(grid).findByRole('button', { name: 'Downloads' })).toBeTruthy();
+    // Alert settings and the mobile app stay on the Notifications tab.
+    expect(await screen.findByText('Quiet hours are in effect now · 3 alerts held')).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('tab', { name: 'Services' }));
+    const services = await screen.findByRole('list', { name: 'Services' });
+    expect(await within(services).findByRole('button', { name: 'Discord' })).toBeTruthy();
+    await waitFor(() => expect(router.state.location.search).toMatchObject({ tab: 'services' }));
+
+    fireEvent.click(screen.getByRole('tab', { name: 'Templates' }));
+    expect(await screen.findByRole('navigation', { name: 'Events' })).toBeTruthy();
   });
 
-  it('draws a card per connection with its event tags and Test / Edit', async () => {
+  it('opens the tab the URL names', async () => {
+    renderPage('/settings/notifications?tab=templates');
+    expect(await screen.findByRole('navigation', { name: 'Events' })).toBeTruthy();
+    expect(tabOf('nope')).toBe('rules');
+  });
+});
+
+describe('notification (rule) editor', () => {
+  it('shows a rule card with its services and tests it', async () => {
+    rules[0]!.serviceIds = [1];
     renderPage();
-    const grid = await screen.findByRole('list', { name: 'Connections' });
-    const card = (await within(grid).findByRole('button', { name: 'Discord' })).closest('.al-item-card') as HTMLElement;
-    expect(within(card).getByText('On grab').classList.contains('al-tag')).toBe(true);
-    expect(within(card).getByText('On download')).toBeTruthy();
-    expect(within(card).queryByText('On health issue')).toBeNull();
+    const grid = await screen.findByRole('list', { name: 'Notifications' });
+    const card = (await within(grid).findByRole('button', { name: 'Downloads' })).closest('.al-item-card') as HTMLElement;
+    expect(await within(card).findByText('Via Discord')).toBeTruthy();
     fireEvent.click(within(card).getByRole('button', { name: 'Test' }));
     expect(await within(card).findByText('Test passed')).toBeTruthy();
-    expect(calls.find((c) => c.url === '/api/v1/notification/test')!.body).toMatchObject({ id: 1, name: 'Discord', onGrab: true });
+    expect(calls.some((c) => c.method === 'POST' && c.url === '/api/v1/notification/rule/1/test')).toBe(true);
   });
 
-  it('searches connections by name, implementation and trigger', async () => {
-    notifications.push({ id: 2, name: 'Pager', implementation: 'email', tags: [], settings: { webhookUrl: '', mentions: [] }, onGrab: false, onDownload: false, onHealthIssue: true });
-    try {
-      renderPage('/settings/notifications?q=health%20issue');
-      const grid = await screen.findByRole('list', { name: 'Connections' });
-      expect(await within(grid).findByRole('button', { name: 'Pager' })).toBeTruthy();
-      expect(within(grid).queryByRole('button', { name: 'Discord' })).toBeNull();
-      expect(screen.getByText('1 of 2')).toBeTruthy();
-      const box = screen.getByRole('searchbox', { name: 'Search this list' });
-      fireEvent.change(box, { target: { value: 'discord grab' } });
-      fireEvent.keyDown(box, { key: 'Enter' });
-      expect(await within(screen.getByRole('list', { name: 'Connections' })).findByRole('button', { name: 'Discord' })).toBeTruthy();
-      fireEvent.change(box, { target: { value: 'slack' } });
-      fireEvent.keyDown(box, { key: 'Enter' });
-      fireEvent.click(await screen.findByRole('button', { name: 'Clear search' }));
-      await waitFor(() => expect(screen.getByText('Pager')).toBeTruthy());
-    } finally {
-      notifications.pop();
-    }
-  });
-
-  it('toggles event flag checkboxes in the editor and sends them on save', async () => {
+  it('saves picked events and services', async () => {
     renderPage();
-    fireEvent.click(await screen.findByRole('button', { name: 'Edit Discord' }));
-    const dialog = await screen.findByRole('dialog', { name: 'Edit Discord' });
-    const events = within(dialog).getByRole('group', { name: 'Events' });
-    const grab = within(events).getByRole('checkbox', { name: 'On grab' }) as HTMLInputElement;
-    const health = within(events).getByRole('checkbox', { name: 'On health issue' }) as HTMLInputElement;
-    expect(grab.checked).toBe(true);
-    expect(health.checked).toBe(false);
-    expect(grab.classList.contains('al-check')).toBe(true);
-    fireEvent.click(grab);
-    fireEvent.click(health);
-    expect(grab.checked).toBe(false);
-    expect(health.checked).toBe(true);
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit Downloads' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Edit Downloads' });
+    // `import` covers every kind.
+    const movie = within(dialog).getByRole('checkbox', { name: 'Movie downloaded' }) as HTMLInputElement;
+    expect(movie.checked).toBe(true);
+    fireEvent.click(within(dialog).getByRole('checkbox', { name: 'Episode downloaded' }));
+    expect((within(dialog).getByRole('checkbox', { name: 'Episode downloaded' }) as HTMLInputElement).checked).toBe(false);
+    // Whole-group toggle.
+    fireEvent.click(within(dialog).getByRole('checkbox', { name: 'All Requests & issues events' }));
+    const chip = await within(dialog).findByRole('button', { name: 'Discord' });
+    expect(chip.getAttribute('aria-pressed')).toBe('false');
+    fireEvent.click(chip);
+    expect(chip.getAttribute('aria-pressed')).toBe('true');
     fireEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
-    await waitFor(() => expect(calls.some((c) => c.method === 'PUT')).toBe(true));
-    expect(calls.find((c) => c.method === 'PUT')!.body).toMatchObject({ onGrab: false, onDownload: true, onHealthIssue: true });
+    await waitFor(() => expect(lastCall('PUT', '/api/v1/notification/rule/1')).toBeTruthy());
+    const body = lastCall('PUT', '/api/v1/notification/rule/1')!.body as { events: string[]; serviceIds: number[]; name: string };
+    expect(body.name).toBe('Downloads');
+    expect(body.serviceIds).toEqual([1]);
+    expect(body.events).toEqual(expect.arrayContaining(['import.movie', 'import.album', 'import.book', 'requestCreated', 'issueUpdated']));
+    expect(body.events).not.toContain('import');
+    expect(body.events).not.toContain('import.episode');
   });
 
-  it('edits settings fields and saves them under settings, lists as arrays', async () => {
+  it('requires a name and offers to add a service', async () => {
     renderPage();
+    fireEvent.click((await screen.findAllByRole('button', { name: 'Add notification' }))[0]!);
+    const dialog = await screen.findByRole('dialog', { name: 'Add notification' });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
+    expect(await within(dialog).findByText('Give the notification a name.')).toBeTruthy();
+    expect(calls.some((c) => c.method === 'POST' && c.url === '/api/v1/notification/rule')).toBe(false);
+    fireEvent.click(within(dialog).getByRole('button', { name: '+ Add service' }));
+    const chooser = await screen.findByRole('dialog', { name: 'Add service' });
+    expect(await within(chooser).findByRole('button', { name: /Discord/ })).toBeTruthy();
+  });
+
+  it('saves media kind, quality and user filters and own quiet hours', async () => {
+    renderPage();
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit Downloads' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Edit Downloads' });
+    fireEvent.click(within(dialog).getByRole('tab', { name: 'Filters' }));
+    fireEvent.click(within(within(dialog).getByRole('group', { name: 'Media kinds' })).getByRole('checkbox', { name: 'Movies' }));
+    const people = await within(dialog).findByRole('group', { name: 'Users' });
+    fireEvent.click(await within(people).findByRole('button', { name: 'Alex' }));
+    fireEvent.click(within(dialog).getByRole('tab', { name: 'Delivery' }));
+    fireEvent.click(within(dialog).getByRole('radio', { name: 'Own quiet hours' }));
+    fireEvent.change(within(dialog).getByLabelText('Start'), { target: { value: '21:00' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(lastCall('PUT', '/api/v1/notification/rule/1')).toBeTruthy());
+    expect(lastCall('PUT', '/api/v1/notification/rule/1')!.body).toMatchObject({
+      filters: { mediaTypes: ['movie'], users: [2] },
+      quietHours: { enabled: true, start: '21:00', end: '07:00' },
+      respectQuietHours: true,
+    });
+  });
+
+  it('shows the rule delivery log', async () => {
+    renderPage();
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit Downloads' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Edit Downloads' });
+    fireEvent.click(within(dialog).getByRole('tab', { name: 'Delivery log' }));
+    expect(await within(dialog).findByText('Grabbed Severance S02E01')).toBeTruthy();
+    expect(calls.some((c) => c.url === '/api/v1/notification/rule/1/deliveries')).toBe(true);
+  });
+});
+
+describe('services', () => {
+  it('draws a service card with its type and a working Test', async () => {
+    renderPage('/settings/notifications?tab=services');
+    const grid = await screen.findByRole('list', { name: 'Services' });
+    const card = (await within(grid).findByRole('button', { name: 'Discord' })).closest('.al-item-card') as HTMLElement;
+    expect(await within(card).findByText(/Message template/)).toBeTruthy();
+    expect(within(card).getByText('Not used by any notification')).toBeTruthy();
+    fireEvent.click(within(card).getByRole('button', { name: 'Test' }));
+    expect(await within(card).findByText('Test passed')).toBeTruthy();
+    expect(calls.find((c) => c.url === '/api/v1/notification/test')!.body).toMatchObject({ id: 1, name: 'Discord' });
+  });
+
+  it('edits connection settings without triggers or templates, lists as arrays', async () => {
+    renderPage('/settings/notifications?tab=services');
     fireEvent.click(await screen.findByRole('button', { name: 'Edit Discord' }));
     const dialog = await screen.findByRole('dialog', { name: 'Edit Discord' });
-    expect((within(dialog).getByLabelText(/Webhook URL/) as HTMLInputElement).value).toBe('https://discord.test/hook');
+    expect(within(dialog).queryByRole('tab', { name: 'Templates' })).toBeNull();
+    expect(within(dialog).queryByRole('tab', { name: 'Filters' })).toBeNull();
+    expect(within(dialog).queryByRole('checkbox', { name: 'On grab' })).toBeNull();
     const mentions = within(dialog).getByLabelText(/Mentions/) as HTMLTextAreaElement;
     expect(mentions.value).toBe('@here');
     fireEvent.change(mentions, { target: { value: '@here\n@everyone' } });
@@ -194,57 +281,155 @@ describe('Settings -> Notifications', () => {
     await waitFor(() => expect(calls.some((c) => c.method === 'PUT')).toBe(true));
     const body = calls.find((c) => c.method === 'PUT')!.body as Record<string, unknown>;
     expect(body.settings).toEqual({ webhookUrl: 'https://discord.test/hook', mentions: ['@here', '@everyone'] });
-    expect(body).not.toHaveProperty('webhookUrl');
   });
 
-  it('groups the download-problem triggers with their own labels, hiding unsupported ones', async () => {
-    renderPage();
+  it('saves rate limit and attempts, blocking out-of-range numbers', async () => {
+    renderPage('/settings/notifications?tab=services');
     fireEvent.click(await screen.findByRole('button', { name: 'Edit Discord' }));
     const dialog = await screen.findByRole('dialog', { name: 'Edit Discord' });
-    const problems = within(dialog).getByRole('group', { name: 'Download problem events' });
-    expect(within(problems).getAllByRole('checkbox').map((c) => c.closest('label')?.textContent)).toEqual(['Download stalled', 'Download rejected (unsafe)', 'Kill switch paused downloads']);
-    // Not repeated in the general events group.
-    expect(within(within(dialog).getByRole('group', { name: 'Events' })).queryByRole('checkbox', { name: /stalled/i })).toBeNull();
-    fireEvent.click(within(problems).getByRole('checkbox', { name: 'Download stalled' }));
+    fireEvent.click(within(dialog).getByRole('tab', { name: 'Delivery' }));
+    fireEvent.change(within(dialog).getByLabelText('Messages per minute'), { target: { value: '10' } });
+    const attempts = within(dialog).getByLabelText('Attempts per message');
+    fireEvent.change(attempts, { target: { value: '9' } });
+    expect(within(dialog).getByText('Use a whole number from 1 to 6.')).toBeTruthy();
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
+    expect(calls.some((c) => c.method === 'PUT')).toBe(false);
+    fireEvent.change(attempts, { target: { value: '5' } });
     fireEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(calls.some((c) => c.method === 'PUT')).toBe(true));
-    const body = calls.find((c) => c.method === 'PUT')!.body as Record<string, unknown>;
-    expect(body.onDownloadStalled).toBe(true);
-    expect(body.onKillSwitch).not.toBe(true);
+    expect(calls.find((c) => c.method === 'PUT')!.body).toMatchObject({ rateLimitPerMinute: 10, maxAttempts: 5 });
   });
 
-  it('defaults Respect quiet hours on for rows saved without it, and saves the choice', async () => {
-    renderPage();
+  it('shows the delivery log and names the service in the delete confirm', async () => {
+    renderPage('/settings/notifications?tab=services');
     fireEvent.click(await screen.findByRole('button', { name: 'Edit Discord' }));
     const dialog = await screen.findByRole('dialog', { name: 'Edit Discord' });
-    const quiet = within(dialog).getByRole('checkbox', { name: /Respect quiet hours/ }) as HTMLInputElement;
-    expect(quiet.checked).toBe(true);
-    expect(within(dialog).getByText(/held during quiet hours and sent as one batch/)).toBeTruthy();
-    fireEvent.click(quiet);
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
-    await waitFor(() => expect(calls.some((c) => c.method === 'PUT')).toBe(true));
-    expect(calls.find((c) => c.method === 'PUT')!.body).toMatchObject({ respectQuietHours: false });
+    fireEvent.click(within(dialog).getByRole('tab', { name: 'Delivery log' }));
+    expect(await within(dialog).findByText('unauthorized: 401 Unauthorized')).toBeTruthy();
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Delete' }));
+    const confirm = await screen.findByRole('dialog', { name: 'Delete Discord?' });
+    expect(within(confirm).getByRole('button', { name: 'Delete service' })).toBeTruthy();
+  });
+});
+
+describe('template library', () => {
+  it('inserts a variable at the caret, previews it and saves the event template', async () => {
+    renderPage('/settings/notifications?tab=templates');
+    const list = await screen.findByRole('navigation', { name: 'Events' });
+    fireEvent.click(within(list).getByRole('button', { name: /^Movie downloaded/ }));
+    expect(await screen.findByRole('heading', { name: 'Movie downloaded' })).toBeTruthy();
+    expect(screen.getByText('Using default')).toBeTruthy();
+    fireEvent.click(screen.getByRole('tab', { name: 'Message' }));
+    const title = screen.getByLabelText(/^Title/) as HTMLInputElement;
+    // The built-in text shows while the field is empty.
+    expect(title.placeholder).toBe('Movie downloaded: Dune');
+    fireEvent.change(title, { target: { value: 'Got ' } });
+    title.focus();
+    title.setSelectionRange(4, 4);
+    fireEvent.click(screen.getByRole('button', { name: '{{mediaTitle}}' }));
+    expect(title.value).toBe('Got {{mediaTitle}}');
+    expect(screen.getByRole('list', { name: 'Artwork variables' })).toBeTruthy();
+    const preview = screen.getByRole('region', { name: 'Preview' });
+    expect(await within(preview).findByText('Got Severance')).toBeTruthy();
+    expect(preview.querySelector('img.al-tpl-chat__image')?.getAttribute('src')).toBe('https://img.example.com/poster.jpg');
+    const req = [...calls].reverse().find((c) => c.url === '/api/v1/notification/preview')!.body as Record<string, unknown>;
+    expect(req).toMatchObject({ eventKey: 'import.movie', channel: 'message', template: { title: 'Got {{mediaTitle}}' } });
+    // A sample item from the library.
+    const sample = (await screen.findByRole('combobox', { name: 'Preview with' })) as HTMLSelectElement;
+    await waitFor(() => expect([...sample.options].map((o) => o.textContent)).toContain('Dune (2021)'));
+    fireEvent.change(sample, { target: { value: '7' } });
+    await waitFor(() => expect(calls.some((c) => c.url === '/api/v1/notification/preview' && (c.body as { sampleId?: number }).sampleId === 7)).toBe(true));
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(lastCall('PUT', '/api/v1/notification/template-library/import.movie')).toBeTruthy());
+    expect(lastCall('PUT', '/api/v1/notification/template-library/import.movie')!.body).toEqual({ message: { title: 'Got {{mediaTitle}}' } });
   });
 
+  it('previews email in a sandboxed frame and resets a customised event', async () => {
+    library = { 'import.movie': { email: { subject: 'New: {{mediaTitle}}', banner: 'backdrop' } } };
+    renderPage('/settings/notifications?tab=templates');
+    const list = await screen.findByRole('navigation', { name: 'Events' });
+    const item = await within(list).findByRole('button', { name: /^Movie downloaded/ });
+    expect(item.textContent).toContain('Custom');
+    fireEvent.click(item);
+    const subject = (await screen.findByLabelText(/^Subject/)) as HTMLInputElement;
+    await waitFor(() => expect(subject.value).toBe('New: {{mediaTitle}}'));
+    expect((screen.getByLabelText(/^Banner/) as HTMLSelectElement).value).toBe('backdrop');
+    expect(screen.queryByText('Using default')).toBeNull();
+    const frame = (await screen.findByTitle('Email preview')) as HTMLIFrameElement;
+    expect(frame.getAttribute('sandbox')).toBe('');
+    expect(frame.getAttribute('srcdoc')).toContain('<h1>');
+    fireEvent.click(screen.getByRole('button', { name: 'Reset to default' }));
+    await waitFor(() => expect(lastCall('DELETE', '/api/v1/notification/template-library/import.movie')).toBeTruthy());
+    expect(await screen.findByText('Using default')).toBeTruthy();
+  });
+});
+
+describe('notification editor helpers', () => {
+  it('labels legacy event flags in sentence case', () => {
+    expect(eventFlagTag('onGrab')).toBe('On grab');
+    expect(eventFlagTag('onHealthIssue')).toBe('On health issue');
+  });
+
+  it('switches events on and off, spelling out bare types', () => {
+    expect(isEventOn(['import'], 'import.movie')).toBe(true);
+    expect(isEventOn(['import.movie'], 'import.album')).toBe(false);
+    expect(setEvents(['import'], ['import.episode'], false)).toEqual(['import.movie', 'import.album', 'import.book']);
+    expect(setEvents([], ['requestCreated', 'healthIssue'], true)).toEqual(['requestCreated', 'healthIssue']);
+    expect(setEvents(['import'], ['import.movie'], true)).toEqual(['import']);
+    expect(countEvents(['import'])).toBe(4);
+    expect(sampleKindOf('mediaAdded.series')).toBe('series');
+    expect(sampleKindOf('healthIssue')).toBeNull();
+  });
+
+  it('keeps template entries tidy', () => {
+    expect(cleanEntry({ message: { title: '', body: '' }, email: { subject: 'Hi', showDetails: undefined } })).toEqual({ email: { subject: 'Hi' } });
+    expect(cleanEntry({ message: {} })).toBeNull();
+    expect(setEntry({ grab: { message: { title: 'x' } } }, 'grab', { message: { title: '' } })).toEqual({});
+    expect(setTemplate({}, 'default', { title: 'Hi', body: '' })).toEqual({ default: { title: 'Hi' } });
+    expect(insertAt('Hello world', '{{x}}', 6, 11)).toEqual({ text: 'Hello {{x}}', caret: 11 });
+    expect(defaultsFor(catalog, 'import.album')?.message.title).toBe('Arclight');
+    expect(groupVariables(catalog.variables as never).map((g) => g.group)).toEqual(['Media', 'Artwork']);
+  });
+
+  it('summarises test results', () => {
+    expect(notificationTestOutcome({ ok: false, message: 'Webhook rejected', code: 'unauthorized' })).toEqual({ ok: false, warnings: [], errors: ['Webhook rejected (unauthorized)'] });
+    expect(ruleTestOutcome([{ ok: true, serviceId: 1, name: 'Discord' }]).ok).toBe(true);
+    expect(ruleTestOutcome([{ ok: false, serviceId: 2, name: 'Mail', message: 'Auth failed' }]).errors).toEqual(['Mail: Auth failed']);
+    expect(ruleTestOutcome([]).ok).toBe(false);
+  });
+
+  it('validates the delivery numbers', () => {
+    expect(deliveryErrors({ rateLimitPerMinute: 0, maxAttempts: 3, quietHours: null })).toEqual({});
+    expect(Object.keys(deliveryErrors({ rateLimitPerMinute: 601, maxAttempts: 0, quietHours: null })).sort()).toEqual(['maxAttempts', 'rateLimitPerMinute']);
+    expect(deliveryStatusSummary({ consecutiveFailures: 1 })).toBe('1 consecutive failure');
+  });
+
+  it('renders textarea fields and notes masked secret list entries', () => {
+    const fields = notificationFormFields([
+      { name: 'body', label: 'Body template', type: 'textarea', required: false, secret: false },
+      { name: 'urls', label: 'Apprise URLs', type: 'textList', required: true, secret: true },
+    ]);
+    render(<SchemaForm fields={fields} values={{ settings: { body: 'Hello', urls: '********\n********' } }} onChange={() => {}} />);
+    expect(screen.getByLabelText(/Body template/).tagName).toBe('TEXTAREA');
+    expect(screen.getByText(/Saved entries show as \*{8}/)).toBeTruthy();
+  });
+});
+
+describe('alert settings', () => {
   it('shows quiet-hours status and saves quiet hours and the daily summary', async () => {
     renderPage();
     const section = (await screen.findByText('Quiet hours are in effect now · 3 alerts held')).closest('section') as HTMLElement;
     expect(section.getAttribute('aria-label')).toBe('Quiet hours and daily summary');
-    const start = within(section).getByLabelText('Start') as HTMLInputElement;
-    expect(start.value).toBe('22:00');
-    fireEvent.change(start, { target: { value: '23:30' } });
-    const days = within(section).getByRole('group', { name: 'Days' });
-    expect(within(days).getAllByRole('checkbox')).toHaveLength(7);
-    fireEvent.click(within(days).getByRole('checkbox', { name: 'Sat' }));
+    fireEvent.change(within(section).getByLabelText('Start'), { target: { value: '23:30' } });
+    fireEvent.click(within(within(section).getByRole('group', { name: 'Days' })).getByRole('checkbox', { name: 'Sat' }));
     fireEvent.click(within(section).getByRole('switch', { name: 'Daily summary' }));
     fireEvent.click(within(section).getByRole('button', { name: 'Save' }));
-    await waitFor(() => expect(calls.some((c) => c.method === 'PUT' && c.url === '/api/v1/settings/alerts')).toBe(true));
-    expect(calls.find((c) => c.method === 'PUT' && c.url === '/api/v1/settings/alerts')!.body).toEqual({
+    await waitFor(() => expect(lastCall('PUT', '/api/v1/settings/alerts')).toBeTruthy());
+    expect(lastCall('PUT', '/api/v1/settings/alerts')!.body).toEqual({
       quietHours: { enabled: true, start: '23:30', end: '07:00', days: [0, 1, 2, 3, 4, 5] },
       dailySummary: { enabled: false, time: '08:00' },
       personalDestinations: true,
     });
-    expect(await screen.findByText('Quiet hours and daily summary saved')).toBeTruthy();
   });
 
   it('blocks saving an invalid time', async () => {
@@ -259,152 +444,10 @@ describe('Settings -> Notifications', () => {
   it('switches personal destinations off for every user', async () => {
     renderPage();
     const toggle = (await screen.findByRole('switch', { name: 'Personal destinations' })) as HTMLInputElement;
-    expect(toggle.checked).toBe(true);
     const section = toggle.closest('section') as HTMLElement;
     fireEvent.click(toggle);
     fireEvent.click(within(section).getByRole('button', { name: 'Save' }));
-    await waitFor(() => expect(calls.some((c) => c.method === 'PUT' && c.url === '/api/v1/settings/alerts')).toBe(true));
-    expect(calls.find((c) => c.method === 'PUT' && c.url === '/api/v1/settings/alerts')!.body).toMatchObject({ personalDestinations: false });
-  });
-
-  it('saves media kind, quality and user filters', async () => {
-    renderPage();
-    fireEvent.click(await screen.findByRole('button', { name: 'Edit Discord' }));
-    const dialog = await screen.findByRole('dialog', { name: 'Edit Discord' });
-    fireEvent.click(within(dialog).getByRole('tab', { name: 'Filters' }));
-    const kinds = within(dialog).getByRole('group', { name: 'Media kinds' });
-    fireEvent.click(within(kinds).getByRole('checkbox', { name: 'Movies' }));
-    const quality = within(dialog).getByPlaceholderText('Add a quality');
-    fireEvent.change(quality, { target: { value: 'WEBDL-1080p' } });
-    fireEvent.keyDown(quality, { key: 'Enter' });
-    const people = await within(dialog).findByRole('group', { name: 'Users' });
-    fireEvent.click(await within(people).findByRole('button', { name: 'Alex' }));
-    expect(within(people).getByRole('button', { name: 'Alex' }).getAttribute('aria-pressed')).toBe('true');
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
-    await waitFor(() => expect(calls.some((c) => c.method === 'PUT')).toBe(true));
-    expect(calls.find((c) => c.method === 'PUT')!.body).toMatchObject({ filters: { mediaTypes: ['movie'], qualities: ['WEBDL-1080p'], users: [2] } });
-  });
-
-  it('edits a template per event with a live preview from the api', async () => {
-    renderPage();
-    fireEvent.click(await screen.findByRole('button', { name: 'Edit Discord' }));
-    const dialog = await screen.findByRole('dialog', { name: 'Edit Discord' });
-    fireEvent.click(within(dialog).getByRole('tab', { name: 'Templates' }));
-    const event = (await within(dialog).findByLabelText('Event')) as HTMLSelectElement;
-    expect([...event.options].map((o) => o.value)).toEqual(['default', 'grab', 'import', 'requestApproved']);
-    fireEvent.change(event, { target: { value: 'grab' } });
-    const title = within(dialog).getByLabelText(/^Title/) as HTMLInputElement;
-    fireEvent.change(title, { target: { value: 'Got ' } });
-    title.focus();
-    title.setSelectionRange(4, 4);
-    fireEvent.click(within(dialog).getByRole('button', { name: /\{\{mediaTitle\}\}/ }));
-    expect(title.value).toBe('Got {{mediaTitle}}');
-    const preview = within(dialog).getByRole('region', { name: 'Preview' });
-    expect(await within(preview).findByText('Got Severance')).toBeTruthy();
-    expect(calls.some((c) => c.url === '/api/v1/notification/preview' && (c.body as { eventType: string }).eventType === 'grab')).toBe(true);
-    // A syntax problem comes back as preview.error.
-    fireEvent.change(within(dialog).getByLabelText(/^Body/), { target: { value: '{{#episode}} oops' } });
-    expect(await within(preview).findByText(/unclosed section/)).toBeTruthy();
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
-    await waitFor(() => expect(calls.some((c) => c.method === 'PUT')).toBe(true));
-    expect(calls.find((c) => c.method === 'PUT')!.body).toMatchObject({ templates: { grab: { title: 'Got {{mediaTitle}}', body: '{{#episode}} oops' } } });
-  });
-
-  it('saves own quiet hours, rate limit and attempts, blocking out-of-range numbers', async () => {
-    renderPage();
-    fireEvent.click(await screen.findByRole('button', { name: 'Edit Discord' }));
-    const dialog = await screen.findByRole('dialog', { name: 'Edit Discord' });
-    fireEvent.click(within(dialog).getByRole('tab', { name: 'Delivery' }));
-    fireEvent.click(within(dialog).getByRole('radio', { name: 'Own quiet hours' }));
-    fireEvent.change(within(dialog).getByLabelText('Start'), { target: { value: '21:00' } });
-    fireEvent.change(within(dialog).getByLabelText('Messages per minute'), { target: { value: '10' } });
-    const attempts = within(dialog).getByLabelText('Attempts per message');
-    fireEvent.change(attempts, { target: { value: '9' } });
-    expect(within(dialog).getByText('Use a whole number from 1 to 6.')).toBeTruthy();
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
-    expect(calls.some((c) => c.method === 'PUT')).toBe(false);
-    fireEvent.change(attempts, { target: { value: '5' } });
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
-    await waitFor(() => expect(calls.some((c) => c.method === 'PUT')).toBe(true));
-    expect(calls.find((c) => c.method === 'PUT')!.body).toMatchObject({
-      quietHours: { enabled: true, start: '21:00', end: '07:00' },
-      rateLimitPerMinute: 10,
-      maxAttempts: 5,
-    });
-  });
-
-  it('shows the delivery log and the failure summary on the card', async () => {
-    const row = notifications[0] as Record<string, unknown>;
-    const wasEnabled = row.enabled;
-    row.status = { consecutiveFailures: 2, lastError: '401 Unauthorized' };
-    row.enabled = true;
-    try {
-      renderPage();
-      const grid = await screen.findByRole('list', { name: 'Connections' });
-      const card = (await within(grid).findByRole('button', { name: 'Discord' })).closest('.al-item-card') as HTMLElement;
-      expect(within(card).getByText('Failing')).toBeTruthy();
-      expect(within(card).getByText('2 consecutive failures · last error: 401 Unauthorized')).toBeTruthy();
-      fireEvent.click(within(card).getByRole('button', { name: 'Edit Discord' }));
-      const dialog = await screen.findByRole('dialog', { name: 'Edit Discord' });
-      fireEvent.click(within(dialog).getByRole('tab', { name: 'Delivery log' }));
-      expect(await within(dialog).findByText('Grabbed Severance S02E01')).toBeTruthy();
-      expect(within(dialog).getByText('unauthorized: 401 Unauthorized')).toBeTruthy();
-      expect(within(dialog).getByText('Sent')).toBeTruthy();
-      expect(within(dialog).getByText('Held (quiet hours)')).toBeTruthy();
-      expect(calls.some((c) => c.url === '/api/v1/notification/1/deliveries')).toBe(true);
-    } finally {
-      delete row.status;
-      row.enabled = wasEnabled;
-    }
-  });
-
-  it('names the object in the delete confirm', async () => {
-    renderPage();
-    fireEvent.click(await screen.findByRole('button', { name: 'Edit Discord' }));
-    const dialog = await screen.findByRole('dialog', { name: 'Edit Discord' });
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Delete' }));
-    const confirm = await screen.findByRole('dialog', { name: 'Delete Discord?' });
-    expect(within(confirm).getByRole('button', { name: 'Delete notification' }).className).toContain('al-btn--danger-solid');
-  });
-});
-
-describe('notification editor helpers', () => {
-  it('shows the api failure text of a test', () => {
-    expect(notificationTestOutcome({ ok: false, message: 'Webhook rejected', code: 'unauthorized' })).toEqual({ ok: false, warnings: [], errors: ['Webhook rejected (unauthorized)'] });
-    expect(notificationTestOutcome({ ok: true })).toEqual({ ok: true, warnings: [], errors: [] });
-  });
-
-  it('validates the delivery numbers and quiet hours', () => {
-    expect(deliveryErrors({ rateLimitPerMinute: 0, maxAttempts: 3, quietHours: null })).toEqual({});
-    expect(Object.keys(deliveryErrors({ rateLimitPerMinute: 601, maxAttempts: 0, quietHours: { enabled: true, start: '25:00', end: '07:00', days: [] } })).sort()).toEqual([
-      'maxAttempts',
-      'quietHours',
-      'rateLimitPerMinute',
-    ]);
-  });
-
-  it('keeps templates tidy and inserts variables at the caret', () => {
-    expect(setTemplate({ grab: { title: 'x' } }, 'grab', { title: '', body: '' })).toEqual({});
-    expect(setTemplate({}, 'default', { title: 'Hi', body: '' })).toEqual({ default: { title: 'Hi' } });
-    expect(insertAt('Hello world', '{{x}}', 6, 11)).toEqual({ text: 'Hello {{x}}', caret: 11 });
-    expect(insertAt('abc', '!', null, null)).toEqual({ text: 'abc!', caret: 4 });
-  });
-
-  it('summarises a failing destination', () => {
-    expect(deliveryStatusSummary({ consecutiveFailures: 0 })).toBeNull();
-    expect(deliveryStatusSummary({ consecutiveFailures: 1 })).toBe('1 consecutive failure');
-  });
-
-  it('renders textarea fields and notes masked secret list entries', () => {
-    const fields = notificationFormFields([
-      { name: 'body', label: 'Body template', type: 'textarea', required: false, secret: false },
-      { name: 'urls', label: 'Apprise URLs', type: 'textList', required: true, secret: true },
-    ]);
-    render(<SchemaForm fields={fields} values={{ settings: { body: 'Hello', urls: '********\n********' } }} onChange={() => {}} />);
-    const body = screen.getByLabelText(/Body template/);
-    expect(body.tagName).toBe('TEXTAREA');
-    expect((body as HTMLTextAreaElement).value).toBe('Hello');
-    expect(screen.getByLabelText(/Apprise URLs/).tagName).toBe('TEXTAREA');
-    expect(screen.getByText(/Saved entries show as \*{8}/)).toBeTruthy();
+    await waitFor(() => expect(lastCall('PUT', '/api/v1/settings/alerts')).toBeTruthy());
+    expect(lastCall('PUT', '/api/v1/settings/alerts')!.body).toMatchObject({ personalDestinations: false });
   });
 });

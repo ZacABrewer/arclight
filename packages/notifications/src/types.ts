@@ -60,6 +60,8 @@ export interface ArtistInfo {
   disambiguation?: string;
   /** Absolute artist folder. */
   path?: string;
+  /** Public artist image URL (http/https). */
+  imageUrl?: string;
 }
 
 /** Music: the album an event is about. */
@@ -76,6 +78,8 @@ export interface AlbumInfo {
   mbReleaseId?: string;
   /** Absolute album folder. */
   path?: string;
+  /** Public album cover URL (http/https). */
+  coverUrl?: string;
 }
 
 /** Music: a track the event touched (imported, grabbed, deleted). */
@@ -95,6 +99,8 @@ export interface AuthorInfo {
   name: string;
   asin?: string;
   path?: string;
+  /** Public author image URL (http/https). */
+  imageUrl?: string;
 }
 
 /** Audiobooks: the book an event is about. */
@@ -111,6 +117,8 @@ export interface BookInfo {
   releaseDate?: string;
   runtimeMs?: number;
   path?: string;
+  /** Public book cover URL (http/https). */
+  coverUrl?: string;
 }
 
 export interface EpisodeInfo {

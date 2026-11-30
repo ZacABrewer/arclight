@@ -8,6 +8,7 @@
  */
 
 import type { FormattedEvent, Severity } from './format.js';
+import type { EmailDesign } from './template.js';
 
 /** Accent colour per severity: the header rule, the label pill and the buttons. */
 export const SEVERITY_COLORS: Record<Severity, string> = {
@@ -122,19 +123,27 @@ export function proseOf(formatted: FormattedEvent): string {
 
 /**
  * One notification event as an email. `formatted` is the event after the destination's
- * message templates, so a custom title or body shows up here too.
+ * message templates, so a custom title or body shows up here too. `design` (an email template
+ * resolved by `emailDesign`) replaces the headline, body, images, details and button label.
  */
-export function renderEventEmail(formatted: FormattedEvent, opts: { instanceName: string; subject: string; timestamp?: string }): RenderedEmail {
+export function renderEventEmail(
+  formatted: FormattedEvent,
+  opts: { instanceName: string; subject: string; timestamp?: string; design?: EmailDesign },
+): RenderedEmail {
+  const design = opts.design;
   const accent = SEVERITY_COLORS[formatted.severity];
-  const poster = safeUrl(formatted.posterUrl);
+  const poster = safeUrl(design ? design.imageUrl : formatted.posterUrl);
+  const bannerUrl = design ? design.bannerUrl : poster ? undefined : formatted.fanartUrl;
   const link = safeUrl(formatted.link);
   const fields = formatted.fields.filter((f) => f.value.trim() !== '');
-  const overview = fields.find((f) => f.name === 'Overview');
-  const details = fields.filter((f) => f !== overview);
-  const prose = proseOf(formatted);
+  const overview = design?.body ? undefined : fields.find((f) => f.name === 'Overview');
+  const details = design?.showDetails === false ? [] : fields.filter((f) => f.name !== 'Overview');
+  const prose = design?.body ?? proseOf(formatted);
+  const headline = design?.headline ?? formatted.title;
+  const mainLabel = (url: string): string => design?.buttonLabel ?? linkLabel(url, opts.instanceName);
 
   const pill = `<span style="display:inline-block;padding:3px 10px;border-radius:999px;background:${accent}1a;color:${accent};font-size:12px;font-weight:700;letter-spacing:0.04em;text-transform:uppercase">${escapeHtml(formatted.subject)}</span>`;
-  const heading = `<h1 style="margin:12px 0 12px;font-size:22px;line-height:1.3;color:#0b1830">${escapeHtml(formatted.title)}</h1>`;
+  const heading = `<h1 style="margin:12px 0 12px;font-size:22px;line-height:1.3;color:#0b1830">${escapeHtml(headline)}</h1>`;
   const person = formatted.person && !fields.some((f) => f.value === formatted.person?.name) ? `<p style="margin:0 0 12px;color:#4a5872;font-size:14px">${escapeHtml(formatted.person.name)}</p>` : '';
   const body = `${person}${textToHtml(prose)}${overview ? `<p style="margin:0 0 12px;color:#4a5872">${escapeHtml(overview.value)}</p>` : ''}`;
   const main = poster
@@ -152,28 +161,28 @@ export function renderEventEmail(formatted: FormattedEvent, opts: { instanceName
     : '';
   const actions = (formatted.actions ?? []).filter((a) => safeUrl(a.url));
   const buttons = [
-    ...(link ? [emailButton(linkLabel(link, opts.instanceName), link, accent, true)] : []),
+    ...(link ? [emailButton(mainLabel(link), link, accent, true)] : []),
     ...actions.map((a, i) => emailButton(a.label, a.url, accent, !link && i === 0)),
   ];
   const content = `${pill}${heading}${main}${table}${buttons.length ? `<div style="margin-top:8px">${buttons.join('')}</div>` : ''}`;
   const when = opts.timestamp && !Number.isNaN(Date.parse(opts.timestamp)) ? new Date(opts.timestamp).toUTCString() : undefined;
 
   const textLines = [
-    formatted.title,
+    headline,
     '',
     ...(prose ? [prose] : []),
     ...(overview ? ['', overview.value] : []),
     ...(details.length ? ['', ...details.map((f) => `${f.name}: ${f.value}`)] : []),
-    ...(link ? ['', `${linkLabel(link, opts.instanceName)}: ${link}`] : []),
+    ...(link ? ['', `${mainLabel(link)}: ${link}`] : []),
     ...actions.map((a) => `${a.label}: ${a.url}`),
   ];
   return {
     subject: opts.subject,
     html: emailLayout({
       instanceName: opts.instanceName,
-      preheader: formatted.title,
+      preheader: headline,
       accent,
-      bannerUrl: poster ? undefined : formatted.fanartUrl,
+      bannerUrl,
       content,
       ...(when ? { footer: when } : {}),
     }),

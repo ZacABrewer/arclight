@@ -4,7 +4,10 @@ import { sqliteTable, integer, text, index } from 'drizzle-orm/sqlite-core';
 import type {
   NotificationDeliveryState,
   NotificationFilters,
+  NotificationEmailTemplate,
   NotificationImplementation,
+  NotificationMessageTemplate,
+  NotificationTemplateEntries,
   NotificationTemplates,
   PersonalNotificationEvent,
   PersonalNotificationImplementation,
@@ -78,6 +81,49 @@ export const notifications = sqliteTable('notifications', {
 
 export type NotificationRow = typeof notifications.$inferSelect;
 
+/**
+ * Notifications (rules): which events go to which services (rows of `notifications`), with
+ * their own filters, tags, quiet hours and optional template overrides.
+ */
+export const notificationRules = sqliteTable('notification_rules', {
+  id: integer('id').primaryKey({ autoIncrement: true }),
+  name: text('name').notNull().unique(),
+  enabled: integer('enabled', { mode: 'boolean' }).notNull().default(true),
+  /** Event keys (`import.movie`) or bare event types. */
+  events: text('events', { mode: 'json' }).$type<string[]>().notNull().default(sql`'[]'`),
+  serviceIds: text('service_ids', { mode: 'json' }).$type<number[]>().notNull().default(sql`'[]'`),
+  filters: text('filters', { mode: 'json' })
+    .$type<NotificationFilters>()
+    .notNull()
+    .default(sql`'{"mediaTypes":[],"qualities":[],"users":[]}'`),
+  tags: text('tags', { mode: 'json' }).$type<number[]>().notNull().default(sql`'[]'`),
+  includeHealthWarnings: flag('include_health_warnings'),
+  respectQuietHours: integer('respect_quiet_hours', { mode: 'boolean' }).notNull().default(true),
+  quietHours: text('quiet_hours', { mode: 'json' }).$type<QuietHoursSettings | null>(),
+  /** Overrides of the template library, keyed by event key, event type or `default`. */
+  templates: text('templates', { mode: 'json' }).$type<NotificationTemplateEntries>().notNull().default(sql`'{}'`),
+  /**
+   * The service this rule was made from (the upgrade from per-connection triggers, or an old
+   * client creating a connection with trigger flags). Its trigger flags keep the rule's events
+   * in step when an old client changes them.
+   */
+  sourceNotificationId: integer('source_notification_id'),
+  addedAt: text('added_at').notNull(),
+  updatedAt: text('updated_at').notNull(),
+});
+
+export type NotificationRuleRow = typeof notificationRules.$inferSelect;
+
+/** The template library: one global message / email template per event key (or `default`). */
+export const notificationTemplates = sqliteTable('notification_templates', {
+  eventKey: text('event_key').primaryKey(),
+  message: text('message', { mode: 'json' }).$type<NotificationMessageTemplate | null>(),
+  email: text('email', { mode: 'json' }).$type<NotificationEmailTemplate | null>(),
+  updatedAt: text('updated_at').notNull(),
+});
+
+export type NotificationTemplateRow = typeof notificationTemplates.$inferSelect;
+
 /** Alerts held for a connection during quiet hours; sent as one batch when they end. */
 export const notificationHeld = sqliteTable(
   'notification_held',
@@ -91,6 +137,8 @@ export const notificationHeld = sqliteTable(
     heldAt: text('held_at').notNull(),
     /** Why it waits: quiet hours, or the connection's rate limit. */
     reason: text('reason').$type<HeldReason>().notNull().default('quiet'),
+    /** The notification (rule) that sent it; its templates dress the held alert. */
+    ruleId: integer('rule_id'),
   },
   (t) => [index('notification_held_notification_idx').on(t.notificationId)],
 );
@@ -160,9 +208,12 @@ export const notificationDeliveries = sqliteTable(
     test: integer('test', { mode: 'boolean' }).notNull().default(false),
     /** ISO-8601 */
     at: text('at').notNull(),
+    /** The notification (rule) that sent it; null for service tests and personal destinations. */
+    ruleId: integer('rule_id'),
   },
   (t) => [
     index('notification_deliveries_notification_idx').on(t.notificationId, t.id),
+    index('notification_deliveries_rule_idx').on(t.ruleId, t.id),
     index('notification_deliveries_destination_idx').on(t.destinationId, t.id),
   ],
 );

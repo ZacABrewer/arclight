@@ -4,6 +4,7 @@
  * webhook and script agents forward the raw event instead.
  */
 
+import { eventArtwork } from './artwork.js';
 import type {
   AlbumInfo,
   BookInfo,
@@ -471,7 +472,8 @@ export function formatEvent(event: NotificationEvent): FormattedEvent {
   if (media) {
     title = mediaHeadline(media, episodes, audio);
     link = mediaLink(media, event.applicationUrl, audio);
-    posterUrl = imageUrl(media, 'poster');
+    // Music shows the album cover when the event has one (the artist image otherwise).
+    posterUrl = (media.mediaType === 'music' ? eventArtwork(event).poster : undefined) ?? imageUrl(media, 'poster');
     fanartUrl = imageUrl(media, 'fanart');
   }
 

@@ -2878,9 +2878,12 @@ hardware encoder that fails is marked broken and the stream restarts in software
 tone-mapped to SDR when the device cannot show it. Video links are signed in their own domain, so
 audio and video links do not open each other.
 
-## notifications (connections, templates, delivery log, personal destinations)
+## notifications (services, notifications, template library, delivery log, personal destinations)
 
-Contract: `packages/shared/src/notifications.ts`. Connection routes are admin only. Secrets
+Contract: `packages/shared/src/notifications.ts`. Three resources: **services** (`/notification`,
+the connection rows: where messages go), **notifications** (`/notification/rule`: which events go
+to which services) and the **template library** (`/notification/template-library`: one message
+and one email template per event key). Routes are admin only unless marked. Secrets
 read as `********`; sending the mask back keeps the stored value, and secrets are redacted
 from errors and the delivery log. Behaviour is described in [Notifications](using/notifications.md).
 
@@ -2889,17 +2892,43 @@ from errors and the delivery log. Behaviour is described in [Notifications](usin
 | GET | `/notification` | All connections (`NotificationConnection`), each with its `status` (`consecutiveFailures`, `lastError`, `lastFailureAt`, `lastSuccessAt`) and `supportsOn*` capability flags |
 | GET | `/notification/schema` | One form definition per type (`NotificationSchema`): fields with type, help text, default, `required`, `secret`, plus a ready-to-fill create body |
 | GET | `/notification/templates` | Template editor help: the template keys (`default` and every event type) and the variables (`NotificationTemplateMeta`). Also open to portal users |
-| POST | `/notification/preview` | Body `{eventType, template: {title?, body?}}` renders a template against a sample event (`NotificationPreview`, with an `error` for a syntax problem). Also open to portal users |
-| GET | `/notification/:id` | One connection |
+| POST | `/notification/preview` | Body `NotificationPreviewRequest` `{eventKey, channel: message\|email, template, sampleId?, sampleKind?}` renders a template against a sample of the event key, built from a real library item when there is one (`sampleId`, else the first item of the key's kind; `sampleKind` picks the kind for keys without one). Returns `NotificationPreview` `{subject, title, body, link?, posterUrl?, imageUrl?, html? (email channel: the whole email), error? (syntax problem; defaults shown), values}`. The older body `{eventType, template: {title?, body?}}` still works. Also open to portal users |
+| GET | `/notification/catalog` | `NotificationCatalog`: `events` (`{key, eventType, mediaKind?, group, label}` per event key, for example `import.movie`), `groups`, `variables` (`{name, description, group}`), `imageSlots` (`{slot, label}`) and `defaults` (built-in `{message: {title, body}, email: {subject, headline, body}}` per key and `default`) |
+| GET | `/notification/sample-items?kind=movie\|series\|album\|book` | Up to 50 library items for the preview picker: `{id, title, year?, subtitle?}` (subtitle: artist or author) |
+| GET | `/notification/template-library` | `NotificationTemplateLibrary`: `{ <key>: {message?, email?} }`, only keys that have a template |
+| PUT | `/notification/template-library/:key` | Store the template of an event key, event type, `test` or `default`. Body `NotificationTemplateEntry` `{message?: {title?, body?, image?}, email?: {subject?, headline?, body?, image?, banner?, showDetails?, buttonLabel?, resendTemplate?}}`; blank parts are dropped (all blank removes it). Returns what was stored. Unknown key or a syntax error: 400 |
+| DELETE | `/notification/template-library/:key` | Back to the built-in text (204) |
+| GET | `/notification/rule` | All notifications (`NotificationRule`): `{id, name, enabled, events, serviceIds, filters, tags, includeHealthWarnings, respectQuietHours, quietHours, templates, status, addedAt, updatedAt}` |
+| POST | `/notification/rule` | Create (`NotificationRuleInput`, 201). `events` are catalog keys (`import.movie`) or event types (`import`: every kind); `serviceIds` must exist; `templates` are per-notification overrides keyed like the library. Unknown event or service: 400; duplicate name: 409 |
+| GET | `/notification/rule/:id` | One notification |
+| PUT | `/notification/rule/:id` | Replace |
+| DELETE | `/notification/rule/:id` | Delete (204); alerts it held are dropped |
+| POST | `/notification/rule/:id/test` | Send a `test` event through each of its services → `NotificationRuleTestResult` `[{serviceId, name, ok, message?, code?}]` |
+| GET | `/notification/rule/:id/deliveries` | The notification's delivery log across its services (`NotificationDelivery` with `serviceId` and `ruleId`) |
+| GET | `/notification/:id` | One service (connection) |
 | POST | `/notification` | Create (`NotificationInput`, 201) |
 | PUT | `/notification/:id` | Replace |
-| DELETE | `/notification/:id` | Delete (204) |
+| DELETE | `/notification/:id` | Delete (204); the service is removed from every notification's `serviceIds` |
 | GET | `/notification/:id/deliveries` | The delivery log, newest first (last 100): `eventType`, `title`, `state` (`sent`, `failed`, `held`, `rateLimited`, `skipped`), `attempts`, `error`, `code`, `test`, `at` |
 | POST | `/notification/test` | Send a test through an unsaved candidate, or a saved one (`id`) with edits → `{ok, message?, code?}` |
 | POST | `/notification/testall` | Test every enabled connection → one result per connection |
 
-Beyond the type's own `settings` and the trigger flags (`onGrab` through `onDailySummary`),
-a connection carries these delivery options:
+How an event is delivered: every enabled notification whose `events` contain the event's key
+(`grab.episode`) or bare type (`grab`), and whose filters and tags accept it, sends it through its
+enabled `serviceIds`. A service gets an event once even when several notifications name it (the
+lowest notification id wins and decides quiet hours and templates). The template is resolved per
+channel (`email` for Email and Resend, `message` for chat and push kinds; raw kinds such as webhook
+use none): notification `templates[key]`, `templates[type]`, library `[key]`, library `[type]`,
+notification `default`, library `default`, then the built-in text. Test events only use `test`
+templates.
+
+**Legacy connection fields.** The trigger flags (`onGrab` through `onDailySummary`), `filters`,
+`tags`, `templates`, `quietHours`, `respectQuietHours` and `includeHealthWarnings` on a connection
+are kept for older clients but no longer route anything by themselves. On upgrade every connection
+became a service plus a notification with the same events and options (once; marked by the
+`notifications.rulesMigrated` setting). Creating a connection with any trigger flag on also creates
+a notification for it, and changing its flags updates that notification's events. The schema's
+ready-to-fill body (`/notification/schema`) has every flag off. The options a connection carries:
 
 - `filters`: `{mediaTypes: [series|movie|music|audiobook], qualities: [string], users: [userId]}`;
   every list empty means no filter.

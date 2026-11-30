@@ -13,6 +13,8 @@
  * plain `{{var}}` is escaped for use inside a JSON string literal.
  */
 
+import type { NotificationEmailTemplate, NotificationImageSlot, NotificationTemplateEntry, NotificationTemplateVariable } from '@arclight/shared';
+import { eventArtwork, pickImage } from './artwork.js';
 import { episodeLabel, episodeTitles, formatBytes, formatEvent, qualityLabel, type FormattedEvent } from './format.js';
 import { NOTIFICATION_EVENT_TYPES, type NotificationEvent, type NotificationEventType } from './types.js';
 
@@ -21,7 +23,14 @@ export interface MessageTemplate {
   title?: string | undefined;
   /** Replaces the message text. Blank keeps the default. */
   body?: string | undefined;
+  /** Which image the message shows. Unset or `auto` keeps the default artwork; `none` shows none. */
+  image?: NotificationImageSlot | undefined;
 }
+
+export type EmailTemplate = NotificationEmailTemplate;
+
+/** The templates one delivery uses, resolved by the dispatcher (one per channel). */
+export type ResolvedTemplate = NotificationTemplateEntry;
 
 /** Templates keyed by event type; `default` applies to every event without its own. */
 export type MessageTemplates = Partial<Record<NotificationEventType | 'default', MessageTemplate>>;
@@ -30,47 +39,53 @@ export const TEMPLATE_KEYS = ['default', ...NOTIFICATION_EVENT_TYPES] as const;
 
 export type TemplateEscape = 'none' | 'json';
 
-/** A variable the template editor lists, with what it holds. */
-export interface TemplateVariable {
-  name: string;
-  description: string;
-}
+/** A variable the template editor lists, with what it holds and the group it is listed under. */
+export type TemplateVariable = NotificationTemplateVariable;
 
 export const TEMPLATE_VARIABLES: readonly TemplateVariable[] = [
-  { name: 'instanceName', description: 'Name of this Arclight instance' },
-  { name: 'applicationUrl', description: 'Public URL of this Arclight' },
-  { name: 'eventType', description: 'Event type, e.g. grab or requestApproved' },
-  { name: 'timestamp', description: 'When it happened (ISO-8601)' },
-  { name: 'subject', description: 'What happened, e.g. "Episode Grabbed"' },
-  { name: 'title', description: 'Default headline (title, year, episode)' },
-  { name: 'body', description: 'Default message text' },
-  { name: 'severity', description: 'info, success, upgrade, warning or error' },
-  { name: 'link', description: 'Link to the item' },
-  { name: 'posterUrl', description: 'Poster image URL' },
-  { name: 'fanartUrl', description: 'Fanart image URL' },
-  { name: 'mediaTitle', description: 'Series, movie, artist or author name' },
-  { name: 'mediaYear', description: 'Release year' },
-  { name: 'mediaType', description: 'series, movie, music or audiobook' },
-  { name: 'overview', description: 'Plot overview' },
-  { name: 'episode', description: 'Episode label, e.g. S01E02-E03' },
-  { name: 'episodeTitle', description: 'Episode title(s)' },
-  { name: 'album', description: 'Album title (music)' },
-  { name: 'book', description: 'Book title (audiobooks)' },
-  { name: 'quality', description: 'Quality, e.g. WEBDL-1080p' },
-  { name: 'size', description: 'Size, e.g. 1.4 GB' },
-  { name: 'releaseTitle', description: 'Release name' },
-  { name: 'releaseGroup', description: 'Release group' },
-  { name: 'indexer', description: 'Indexer the release came from' },
-  { name: 'downloadClient', description: 'Download client' },
-  { name: 'requestedBy', description: 'Who requested it (request events)' },
-  { name: 'reason', description: 'Decline reason (request declined)' },
-  { name: 'issueType', description: 'video, audio, subtitles or other' },
-  { name: 'issueMessage', description: 'The issue report or new comment' },
-  { name: 'healthMessage', description: 'Health check message' },
-  { name: 'newVersion', description: 'New version (application update)' },
-  { name: 'message', description: 'Free-form message the event carries' },
-  { name: 'fieldsText', description: 'Every detail line as "Name: value"' },
-  { name: 'event', description: 'The raw event; reach in with dots, e.g. event.media.tmdbId' },
+  { name: 'instanceName', description: 'Name of this Arclight instance', group: 'System' },
+  { name: 'applicationUrl', description: 'Public URL of this Arclight', group: 'System' },
+  { name: 'eventType', description: 'Event type, e.g. grab or requestApproved', group: 'System' },
+  { name: 'timestamp', description: 'When it happened (ISO-8601)', group: 'System' },
+  { name: 'subject', description: 'What happened, e.g. "Episode Grabbed"', group: 'System' },
+  { name: 'title', description: 'Default headline (title, year, episode)', group: 'System' },
+  { name: 'body', description: 'Default message text', group: 'System' },
+  { name: 'severity', description: 'info, success, upgrade, warning or error', group: 'System' },
+  { name: 'link', description: 'Link to the item', group: 'System' },
+  { name: 'mediaTitle', description: 'Series, movie, artist or author name', group: 'Media' },
+  { name: 'mediaYear', description: 'Release year', group: 'Media' },
+  { name: 'mediaType', description: 'series, movie, music or audiobook', group: 'Media' },
+  { name: 'overview', description: 'Plot overview', group: 'Media' },
+  { name: 'episode', description: 'Episode label, e.g. S01E02-E03', group: 'Media' },
+  { name: 'episodeTitle', description: 'Episode title(s)', group: 'Media' },
+  { name: 'album', description: 'Album title (music)', group: 'Media' },
+  { name: 'book', description: 'Book title (audiobooks)', group: 'Media' },
+  { name: 'imageUrl', description: 'The natural image: album cover, book cover, poster or podcast art', group: 'Artwork' },
+  { name: 'posterUrl', description: 'Poster image URL (album / book cover for music and audiobooks)', group: 'Artwork' },
+  { name: 'backdropUrl', description: 'Backdrop (fanart) image URL', group: 'Artwork' },
+  { name: 'fanartUrl', description: 'Fanart image URL (same as backdropUrl)', group: 'Artwork' },
+  { name: 'logoUrl', description: 'Clear logo image URL', group: 'Artwork' },
+  { name: 'bannerUrl', description: 'Banner image URL', group: 'Artwork' },
+  { name: 'albumCoverUrl', description: 'Album cover URL (music)', group: 'Artwork' },
+  { name: 'artistImageUrl', description: 'Artist image URL (music)', group: 'Artwork' },
+  { name: 'bookCoverUrl', description: 'Book cover URL (audiobooks)', group: 'Artwork' },
+  { name: 'authorImageUrl', description: 'Author image URL (audiobooks)', group: 'Artwork' },
+  { name: 'podcastImageUrl', description: 'Podcast artwork URL', group: 'Artwork' },
+  { name: 'quality', description: 'Quality, e.g. WEBDL-1080p', group: 'Download' },
+  { name: 'size', description: 'Size, e.g. 1.4 GB', group: 'Download' },
+  { name: 'releaseTitle', description: 'Release name', group: 'Download' },
+  { name: 'releaseGroup', description: 'Release group', group: 'Download' },
+  { name: 'indexer', description: 'Indexer the release came from', group: 'Download' },
+  { name: 'downloadClient', description: 'Download client', group: 'Download' },
+  { name: 'requestedBy', description: 'Who requested it (request events)', group: 'Request' },
+  { name: 'reason', description: 'Decline reason (request declined)', group: 'Request' },
+  { name: 'issueType', description: 'video, audio, subtitles or other', group: 'Request' },
+  { name: 'issueMessage', description: 'The issue report or new comment', group: 'Request' },
+  { name: 'healthMessage', description: 'Health check message', group: 'System' },
+  { name: 'newVersion', description: 'New version (application update)', group: 'System' },
+  { name: 'message', description: 'Free-form message the event carries', group: 'System' },
+  { name: 'fieldsText', description: 'Every detail line as "Name: value"', group: 'System' },
+  { name: 'event', description: 'The raw event; reach in with dots, e.g. event.media.tmdbId', group: 'System' },
 ];
 
 /** The values a template can use for one event. */
@@ -82,6 +97,7 @@ export function templateContext(event: NotificationEvent, formatted: FormattedEv
   const request = 'request' in event ? event.request : undefined;
   const issue = 'issue' in event ? event.issue : undefined;
   const health = 'health' in event ? event.health : undefined;
+  const art = eventArtwork(event);
   const ctx: Record<string, unknown> = {
     event,
     instanceName: event.instanceName,
@@ -95,6 +111,15 @@ export function templateContext(event: NotificationEvent, formatted: FormattedEv
     link: formatted.link,
     posterUrl: formatted.posterUrl,
     fanartUrl: formatted.fanartUrl,
+    backdropUrl: art.backdrop ?? formatted.fanartUrl,
+    logoUrl: art.logo,
+    bannerUrl: art.banner,
+    albumCoverUrl: art.albumCover,
+    artistImageUrl: art.artistImage,
+    bookCoverUrl: art.bookCover,
+    authorImageUrl: art.authorImage,
+    podcastImageUrl: art.podcastArt,
+    imageUrl: pickImage(event, 'auto', art) ?? formatted.posterUrl,
     mediaTitle: media?.title,
     mediaYear: media && media.year > 0 ? media.year : undefined,
     mediaType: media?.mediaType,
@@ -121,13 +146,33 @@ export function templateContext(event: NotificationEvent, formatted: FormattedEv
   return ctx;
 }
 
+/** Whether a message template changes anything. */
+export function isMessageTemplateSet(t: MessageTemplate | undefined): t is MessageTemplate {
+  return !!t && (nonBlank(t.title) || nonBlank(t.body) || (t.image !== undefined && t.image !== 'auto'));
+}
+
+/** Whether an email template changes anything. */
+export function isEmailTemplateSet(t: EmailTemplate | undefined): t is EmailTemplate {
+  return (
+    !!t &&
+    (nonBlank(t.subject) ||
+      nonBlank(t.headline) ||
+      nonBlank(t.body) ||
+      nonBlank(t.buttonLabel) ||
+      nonBlank(t.resendTemplate) ||
+      (t.image !== undefined && t.image !== 'auto') ||
+      (t.banner !== undefined && t.banner !== 'auto') ||
+      t.showDetails === false)
+  );
+}
+
 /** The template that applies to `type` (its own, else `default`), or undefined. */
 export function templateFor(templates: MessageTemplates | undefined, type: NotificationEventType): MessageTemplate | undefined {
   if (!templates) return undefined;
   const own = templates[type];
-  if (own && (nonBlank(own.title) || nonBlank(own.body))) return own;
+  if (isMessageTemplateSet(own)) return own;
   const fallback = templates.default;
-  return fallback && (nonBlank(fallback.title) || nonBlank(fallback.body)) ? fallback : undefined;
+  return isMessageTemplateSet(fallback) ? fallback : undefined;
 }
 
 /**
@@ -136,6 +181,11 @@ export function templateFor(templates: MessageTemplates | undefined, type: Notif
  */
 export function applyTemplate(event: NotificationEvent, formatted: FormattedEvent, templates: MessageTemplates | undefined): FormattedEvent {
   const template = event.type === 'test' ? templates?.test : templateFor(templates, event.type);
+  return applyMessageTemplate(event, formatted, template);
+}
+
+/** `formatted` with one message template (title, body, image pick) applied. */
+export function applyMessageTemplate(event: NotificationEvent, formatted: FormattedEvent, template: MessageTemplate | undefined): FormattedEvent {
   if (!template) return formatted;
   const ctx = templateContext(event, formatted);
   const out: FormattedEvent = { ...formatted };
@@ -153,7 +203,58 @@ export function applyTemplate(event: NotificationEvent, formatted: FormattedEven
       out.templated = { ...out.templated, body: true };
     }
   }
+  if (template.image !== undefined && template.image !== 'auto') {
+    const url = pickImage(event, template.image);
+    delete out.posterUrl;
+    delete out.fanartUrl;
+    if (url) out.posterUrl = url;
+  }
   return out;
+}
+
+/** An email template resolved for one event: rendered text and the image URLs to show. */
+export interface EmailDesign {
+  /** Rendered subject (without the service's subject prefix). */
+  subject?: string;
+  headline?: string;
+  /** Rendered body (plain text, paragraphs split on blank lines). */
+  body?: string;
+  /** Side image. */
+  imageUrl?: string;
+  /** Wide image above the text. */
+  bannerUrl?: string;
+  showDetails: boolean;
+  buttonLabel?: string;
+}
+
+/**
+ * How `template` dresses `event`. Without a template (or with blank fields) this is the
+ * built-in design: the poster beside the text, the backdrop as a banner only without a poster.
+ */
+export function emailDesign(event: NotificationEvent, formatted: FormattedEvent, template: EmailTemplate | undefined): EmailDesign {
+  const t = template ?? {};
+  const ctx = templateContext(event, formatted);
+  const render = (source: string | undefined, multiline = false): string | undefined => {
+    if (!nonBlank(source)) return undefined;
+    const text = multiline ? renderTemplate(source, ctx).replace(/\n{3,}/g, '\n\n').trim() : renderTemplate(source, ctx).replace(/\s+/g, ' ').trim();
+    return text || undefined;
+  };
+  const art = eventArtwork(event);
+  const imageUrl = t.image === undefined || t.image === 'auto' ? formatted.posterUrl : pickImage(event, t.image, art);
+  const bannerUrl = t.banner === undefined || t.banner === 'auto' ? (imageUrl ? undefined : formatted.fanartUrl) : pickImage(event, t.banner, art);
+  const subject = render(t.subject);
+  const headline = render(t.headline);
+  const body = render(t.body, true);
+  const buttonLabel = nonBlank(t.buttonLabel) ? render(t.buttonLabel) : undefined;
+  return {
+    ...(subject ? { subject } : {}),
+    ...(headline ? { headline } : {}),
+    ...(body ? { body } : {}),
+    ...(imageUrl ? { imageUrl } : {}),
+    ...(bannerUrl ? { bannerUrl } : {}),
+    showDetails: t.showDetails !== false,
+    ...(buttonLabel ? { buttonLabel } : {}),
+  };
 }
 
 function nonBlank(value: string | undefined): value is string {

@@ -2,30 +2,34 @@ import { and, asc, count, eq, inArray, lt } from 'drizzle-orm';
 import type { Logger } from 'pino';
 import { z } from 'zod';
 import {
-  applyTemplate,
   createAgent,
-  formatEvent,
-  NOTIFICATION_EVENT_TYPES,
   NotificationError,
   parseAgentSettings,
   redactSecrets,
-  sampleEvent,
   TEMPLATE_KEYS,
   TEMPLATE_VARIABLES,
-  templateContext,
   testEvent,
   validateTemplate,
   type MessageTemplates,
   type NotificationAgent,
   type NotificationAgentKind,
   type NotificationEvent,
-  type NotificationEventType,
+  type ResolvedTemplate,
 } from '@arclight/notifications';
 import {
   NOTIFICATION_TRIGGERS,
   NotificationInput,
+  NotificationRuleInput,
+  NotificationSampleKind,
+  NotificationTemplateEntry,
   NotificationTestRequest,
+  type NotificationCatalog,
   type NotificationConnection,
+  type NotificationRule,
+  type NotificationRuleInputRaw,
+  type NotificationRuleTestResult,
+  type NotificationSampleItem,
+  type NotificationTemplateLibrary,
   type NotificationDelivery,
   type NotificationPreview,
   type NotificationPreviewRequest,
@@ -43,8 +47,30 @@ import { tags as tagsTable } from '../../db/schema.js';
 import { getSection } from '../settings/service.js';
 import { allSchemas, capabilitiesFrom, maskSettings, supportedEventsFor, TRIGGER_EVENT, unmaskSettings } from './fields.js';
 import { bypassesQuietHours, isQuietAt } from './quiet-hours.js';
-import { notificationHeld, notifications, type HeldReason, type NotificationRow } from './schema.js';
+import {
+  notificationHeld,
+  notificationRules,
+  notifications,
+  type HeldReason,
+  type NotificationHeldRow,
+  type NotificationRow,
+  type NotificationRuleRow,
+} from './schema.js';
 import { DeliveryLog, passesFilters, RateLimiter, realSleep, sendWithRetry, targetKey, type Sleep } from './delivery.js';
+import {
+  cleanTemplateEntries,
+  eventsFromFlags,
+  hasAnyFlag,
+  migrateConnectionsToRules,
+  resolveTemplate,
+  ruleFromConnection,
+  ruleWantsEvent,
+  RULE_EVENT_KEYS,
+  TemplateValidationError,
+  uniqueRuleName,
+  type TemplateLibrary,
+} from './rules.js';
+import { buildCatalog, deleteLibraryEntry, libraryEntries, putLibraryEntry, readLibrary, renderPreview, sampleItems, TemplateKeyError } from './templates.js';
 
 export type NotificationsErrorCode = 'NOT_FOUND' | 'VALIDATION' | 'CONFLICT';
 
@@ -59,14 +85,24 @@ export class NotificationsError extends Error {
   }
 }
 
-/** Builds an agent from validated settings and the destination's templates. Injected in tests. */
 /** How a factory-built agent may reach the network (personal destinations: by owner role). */
 export interface AgentContext {
   /** Loopback / LAN targets allowed: true only for admin-owned destinations. */
   allowPrivate: boolean;
 }
 
-export type AgentFactory = (kind: NotificationAgentKind, settings: unknown, templates?: MessageTemplates, context?: AgentContext) => NotificationAgent;
+/**
+ * Builds an agent from validated settings. Personal destinations pass their own `templates`;
+ * the system dispatcher passes the `template` it resolved for the delivery (rule overrides,
+ * then the template library), which replaces `templates`. Injected in tests.
+ */
+export type AgentFactory = (
+  kind: NotificationAgentKind,
+  settings: unknown,
+  templates?: MessageTemplates,
+  context?: AgentContext,
+  template?: ResolvedTemplate,
+) => NotificationAgent;
 
 /** Personal destinations hear about library events (watchlist titles) from the dispatcher. */
 export interface LibraryEventListener {
@@ -89,8 +125,11 @@ export interface NotificationsServiceOptions {
 }
 
 export interface DispatchOutcome {
+  /** The service (connection) id. */
   id: number;
   name: string;
+  /** The notification (rule) that sent it; absent for personal destinations and old held alerts. */
+  ruleId?: number;
   ok: boolean;
   error?: string;
   /** Held for quiet hours (or the rate limit) rather than sent. */
@@ -128,13 +167,21 @@ export class NotificationsService {
   constructor(options: NotificationsServiceOptions) {
     this.db = options.db;
     this.log = options.log;
-    this.factory = options.agentFactory ?? ((kind, settings, templates) => createAgent(kind, settings, templates ? { templates } : {}));
+    this.factory =
+      options.agentFactory ??
+      ((kind, settings, templates, _context, template) => createAgent(kind, settings, template ? { template } : templates ? { templates } : {}));
     this.now = options.now ?? (() => new Date());
     this.instanceName = options.instanceName ?? 'Arclight';
     this.quietHours = options.quietHours ?? (() => readQuietHours(this.db));
     this.sleep = options.sleep ?? realSleep;
     this.deliveryLog = options.deliveries ?? new DeliveryLog(this.db, this.now);
     this.limiter = options.limiter ?? new RateLimiter();
+    try {
+      const created = migrateConnectionsToRules(this.db, this.now());
+      if (created > 0) this.log?.info({ created }, 'turned notification connections into services and notifications');
+    } catch (err) {
+      this.log?.warn({ err }, 'could not turn notification connections into notifications');
+    }
   }
 
   /** Personal destinations subscribe here for watchlist (import) events. */
@@ -168,9 +215,58 @@ export class NotificationsService {
     return { keys: [...TEMPLATE_KEYS], variables: TEMPLATE_VARIABLES.map((v) => ({ ...v })) };
   }
 
-  /** Render `template` against a sample event of `eventType` (`default`: a sample import). */
+  /**
+   * Render `template` against a sample of the event key (`default`: a sample import), built
+   * from a real library item when there is one. The email channel also returns the HTML.
+   */
   preview(req: NotificationPreviewRequest): NotificationPreview {
-    return previewTemplate(req, this.instanceName, this.now());
+    try {
+      return renderPreview(this.db, req, this.instanceName, this.now());
+    } catch (err) {
+      if (err instanceof TemplateKeyError) throw new NotificationsError('VALIDATION', err.message);
+      throw err;
+    }
+  }
+
+  private catalogCache: NotificationCatalog | undefined;
+
+  /** Event catalog, variables, image slots and the built-in text of every event. */
+  catalog(): NotificationCatalog {
+    this.catalogCache ??= buildCatalog(this.instanceName, this.now());
+    return this.catalogCache;
+  }
+
+  /** Library items a preview can use. */
+  sampleItems(kind: string): NotificationSampleItem[] {
+    const parsed = NotificationSampleKind.safeParse(kind);
+    if (!parsed.success) throw new NotificationsError('VALIDATION', 'kind must be movie, series, album or book');
+    try {
+      return sampleItems(this.db, parsed.data);
+    } catch {
+      return [];
+    }
+  }
+
+  // ---- template library ----------------------------------------------------------------------
+
+  templateLibrary(): NotificationTemplateLibrary {
+    return libraryEntries(this.db);
+  }
+
+  /** Store the library template of `key` (all parts blank: remove it). Returns what was stored. */
+  putLibraryTemplate(key: string, raw: unknown): NotificationTemplateEntry {
+    const parsed = NotificationTemplateEntry.safeParse(raw);
+    if (!parsed.success) throw new NotificationsError('VALIDATION', z.prettifyError(parsed.error));
+    try {
+      return putLibraryEntry(this.db, key, parsed.data, this.now());
+    } catch (err) {
+      if (err instanceof TemplateKeyError || err instanceof TemplateValidationError) throw new NotificationsError('VALIDATION', err.message);
+      throw err;
+    }
+  }
+
+  deleteLibraryTemplate(key: string): void {
+    deleteLibraryEntry(this.db, key);
   }
 
   schemas(): NotificationSchema[] {
@@ -186,6 +282,8 @@ export class NotificationsService {
       .values({ ...values, addedAt: now, updatedAt: now })
       .returning()
       .get();
+    // An older client choosing events on the connection: those become a notification.
+    if (hasAnyFlag(row)) this.db.insert(notificationRules).values(ruleFromConnection(row, uniqueRuleName(this.db, row.name), now)).run();
     return this.resource(row);
   }
 
@@ -202,13 +300,195 @@ export class NotificationsService {
     if (!row) throw notFound(id);
     this.status.delete(id);
     this.limiter.forget(targetKey({ notificationId: id }));
+    this.syncLegacyRule(existing, row);
     return this.resource(row);
   }
 
+  /**
+   * An older client changed a connection's trigger flags: keep the notification made from that
+   * connection in step (or make one). Saves that leave the flags alone touch no notification.
+   */
+  private syncLegacyRule(before: NotificationRow, after: NotificationRow): void {
+    const changed = NOTIFICATION_TRIGGERS.some((t) => before[t] !== after[t]) || before.includeHealthWarnings !== after.includeHealthWarnings;
+    if (!changed) return;
+    const now = this.now().toISOString();
+    const linked = this.db.select().from(notificationRules).where(eq(notificationRules.sourceNotificationId, after.id)).get();
+    if (linked) {
+      this.db
+        .update(notificationRules)
+        .set({ events: eventsFromFlags(after), includeHealthWarnings: after.includeHealthWarnings, updatedAt: now })
+        .where(eq(notificationRules.id, linked.id))
+        .run();
+    } else if (hasAnyFlag(after)) {
+      this.db.insert(notificationRules).values(ruleFromConnection(after, uniqueRuleName(this.db, after.name), now)).run();
+    }
+  }
+
+  /** Deletes the service and takes it out of every notification that sends through it. */
   delete(id: number): void {
     this.requireRow(id);
-    this.db.delete(notifications).where(eq(notifications.id, id)).run();
+    this.db.transaction((tx) => {
+      for (const rule of tx.select().from(notificationRules).all()) {
+        const uses = rule.serviceIds.includes(id);
+        if (!uses && rule.sourceNotificationId !== id) continue;
+        tx.update(notificationRules)
+          .set({
+            serviceIds: rule.serviceIds.filter((s) => s !== id),
+            ...(rule.sourceNotificationId === id ? { sourceNotificationId: null } : {}),
+            ...(uses ? { updatedAt: this.now().toISOString() } : {}),
+          })
+          .where(eq(notificationRules.id, rule.id))
+          .run();
+      }
+      tx.delete(notifications).where(eq(notifications.id, id)).run();
+    });
     this.status.delete(id);
+  }
+
+  // ---- notifications (rules) -----------------------------------------------------------------
+
+  listRules(): NotificationRule[] {
+    return this.ruleRows().map((r) => this.ruleResource(r));
+  }
+
+  getRule(id: number): NotificationRule {
+    return this.ruleResource(this.requireRule(id));
+  }
+
+  createRule(raw: NotificationRuleInputRaw): NotificationRule {
+    const values = this.normalizeRule(raw);
+    this.assertUniqueRuleName(values.name, null);
+    const now = this.now().toISOString();
+    const row = this.db
+      .insert(notificationRules)
+      .values({ ...values, addedAt: now, updatedAt: now })
+      .returning()
+      .get();
+    return this.ruleResource(row);
+  }
+
+  updateRule(id: number, raw: NotificationRuleInputRaw): NotificationRule {
+    this.requireRule(id);
+    const values = this.normalizeRule(raw);
+    this.assertUniqueRuleName(values.name, id);
+    const row = this.db
+      .update(notificationRules)
+      .set({ ...values, updatedAt: this.now().toISOString() })
+      .where(eq(notificationRules.id, id))
+      .returning()
+      .get();
+    if (!row) throw ruleNotFound(id);
+    return this.ruleResource(row);
+  }
+
+  /** Deletes the notification; alerts it held are dropped. */
+  deleteRule(id: number): void {
+    this.requireRule(id);
+    this.db.delete(notificationHeld).where(eq(notificationHeld.ruleId, id)).run();
+    this.db.delete(notificationRules).where(eq(notificationRules.id, id)).run();
+  }
+
+  /** The delivery log of one notification across its services, newest first. */
+  ruleDeliveries(id: number): NotificationDelivery[] {
+    this.requireRule(id);
+    return this.deliveryLog.list({ ruleId: id });
+  }
+
+  /** Sends a `test` event through every service of the notification, with its test template. */
+  async testRule(id: number): Promise<NotificationRuleTestResult> {
+    const rule = this.requireRule(id);
+    const services = new Map(this.rows().map((r) => [r.id, r]));
+    const library = readLibrary(this.db);
+    const results: NotificationRuleTestResult = [];
+    for (const serviceId of rule.serviceIds) {
+      const row = services.get(serviceId);
+      if (!row) continue;
+      const event = testEvent(this.instanceName, this.now);
+      const template = resolveTemplate(rule.templates, library, event, row.implementation);
+      let result: NotificationTestResult;
+      try {
+        const agent = this.factory(row.implementation, row.settings, undefined, undefined, template);
+        await agent.send(event);
+        result = { ok: true };
+      } catch (err) {
+        result = {
+          ok: false,
+          message: redactSecrets(errorMessage(err), row.settings),
+          ...(err instanceof NotificationError ? { code: err.code } : {}),
+        };
+      }
+      this.record(row.id, result.ok ? undefined : (result.message ?? 'test failed'));
+      this.deliveryLog.add(
+        { notificationId: row.id },
+        { event, template, ruleId: rule.id, state: result.ok ? 'sent' : 'failed', error: result.message, code: result.code, test: true },
+      );
+      results.push({ serviceId: row.id, name: row.name, ...result });
+    }
+    return results;
+  }
+
+  /** Raw rule rows, by id. */
+  ruleRows(): NotificationRuleRow[] {
+    return this.db.select().from(notificationRules).orderBy(asc(notificationRules.id)).all();
+  }
+
+  private ruleResource(row: NotificationRuleRow): NotificationRule {
+    return {
+      id: row.id,
+      name: row.name,
+      enabled: row.enabled,
+      events: row.events,
+      serviceIds: row.serviceIds,
+      filters: row.filters,
+      tags: row.tags,
+      includeHealthWarnings: row.includeHealthWarnings,
+      respectQuietHours: row.respectQuietHours,
+      quietHours: row.quietHours ?? null,
+      templates: row.templates,
+      status: this.deliveryLog.status({ ruleId: row.id }),
+      addedAt: row.addedAt,
+      updatedAt: row.updatedAt,
+    };
+  }
+
+  private normalizeRule(raw: NotificationRuleInputRaw) {
+    const parsed = NotificationRuleInput.safeParse(raw);
+    if (!parsed.success) throw new NotificationsError('VALIDATION', z.prettifyError(parsed.error));
+    const input = parsed.data;
+    const unknownEvent = input.events.find((e) => !RULE_EVENT_KEYS.has(e));
+    if (unknownEvent) throw new NotificationsError('VALIDATION', `Unknown event "${unknownEvent}"`);
+    const known = new Set(this.rows().map((r) => r.id));
+    const missing = input.serviceIds.find((id) => !known.has(id));
+    if (missing !== undefined) throw new NotificationsError('VALIDATION', `Service ${missing} does not exist`);
+    const templates = cleanTemplateEntries(input.templates);
+    if (!templates.ok) throw new NotificationsError('VALIDATION', templates.error);
+    return {
+      name: input.name,
+      enabled: input.enabled,
+      events: [...new Set(input.events)],
+      serviceIds: [...new Set(input.serviceIds)],
+      filters: {
+        mediaTypes: [...new Set(input.filters.mediaTypes)],
+        qualities: [...new Set(input.filters.qualities.map((q) => q.trim()).filter(Boolean))],
+        users: [...new Set(input.filters.users)],
+      },
+      tags: [...new Set(input.tags)],
+      includeHealthWarnings: input.includeHealthWarnings,
+      respectQuietHours: input.respectQuietHours,
+      quietHours: input.quietHours,
+      templates: templates.value,
+    };
+  }
+
+  private assertUniqueRuleName(name: string, selfId: number | null): void {
+    const clash = this.ruleRows().find((r) => r.id !== selfId && r.name.toLowerCase() === name.toLowerCase());
+    if (clash) throw new NotificationsError('CONFLICT', `A notification named "${name}" already exists`);
+  }
+
+  private requireRule(id: number): NotificationRuleRow {
+    const row = this.db.select().from(notificationRules).where(eq(notificationRules.id, id)).get();
+    if (!row) throw ruleNotFound(id);
+    return row;
   }
 
   // ---- tests -------------------------------------------------------------------------------
@@ -268,15 +548,16 @@ export class NotificationsService {
   // ---- dispatch ------------------------------------------------------------------------------
 
   /**
-   * Deliver `event` to every enabled connection whose trigger flags, health-warning option,
-   * tags, filters and agent capabilities accept it. Each connection is independent: its own
-   * quiet hours and rate limit may hold the alert, and failed sends are retried with backoff.
-   * Failures are logged (secrets redacted) and recorded per connection. Resolves once every
-   * send settled.
+   * Deliver `event` through the notifications (rules) that want it: each enabled rule whose
+   * events, health option, filters and tags accept the event sends it through its services.
+   * A service hears an event once even when several rules name it (the first rule by id wins
+   * and decides quiet hours and templates). Templates resolve per service: rule overrides,
+   * then the template library, then the built-in text. Each service keeps its own rate limit
+   * and retries. Resolves once every send settled.
    */
   async dispatch(event: NotificationEvent): Promise<DispatchOutcome[]> {
     const library = this.notifyListener(event);
-    const outcomes = await this.dispatchToConnections(event);
+    const outcomes = await this.dispatchToRules(event);
     await library;
     return outcomes;
   }
@@ -286,52 +567,70 @@ export class NotificationsService {
     return this.listener.libraryEvent(event).catch((err: unknown) => this.log?.warn({ err, event: event.type }, 'personal notifications failed'));
   }
 
-  private async dispatchToConnections(event: NotificationEvent): Promise<DispatchOutcome[]> {
-    const rows = this.rows().filter((r) => r.enabled && wantsEvent(r, event) && passesFilters(r.filters, event));
-    if (rows.length === 0) return [];
-    const globalQuiet = this.quietHours();
-    const now = this.now();
-    // A kill-switch reminder only goes to connections that held the original alert.
-    const reminder = event.type === 'killSwitch' && event.pausedMinutes !== undefined;
+  private async dispatchToRules(event: NotificationEvent): Promise<DispatchOutcome[]> {
+    const rules = this.ruleRows().filter((r) => r.enabled && ruleWantsEvent(r, event) && passesFilters(r.filters, event));
+    if (rules.length === 0) return [];
     const mediaTags = 'media' in event && event.media ? new Set(event.media.tags) : null;
-    const labels = this.tagLabelMap(rows.flatMap((r) => r.tags));
-
-    const targets = rows.filter((row) => {
-      if (row.tags.length === 0 || mediaTags === null) return true;
-      return row.tags.some((id) => {
+    const labels = this.tagLabelMap(rules.flatMap((r) => r.tags));
+    const tagsMatch = (rule: NotificationRuleRow): boolean =>
+      rule.tags.length === 0 ||
+      mediaTags === null ||
+      rule.tags.some((id) => {
         const label = labels.get(id);
         return label !== undefined && mediaTags.has(label);
       });
-    });
+
+    const services = new Map(this.rows().map((r) => [r.id, r]));
+    const seen = new Set<number>();
+    const jobs: Array<{ rule: NotificationRuleRow; row: NotificationRow }> = [];
+    for (const rule of rules) {
+      if (!tagsMatch(rule)) continue;
+      for (const serviceId of rule.serviceIds) {
+        const row = services.get(serviceId);
+        if (!row || !row.enabled || seen.has(serviceId)) continue;
+        seen.add(serviceId);
+        jobs.push({ rule, row });
+      }
+    }
+    if (jobs.length === 0) return [];
+
+    const library = readLibrary(this.db);
+    const globalQuiet = this.quietHours();
+    const now = this.now();
+    // A kill-switch reminder only goes to services that held the original alert.
+    const reminder = event.type === 'killSwitch' && event.pausedMinutes !== undefined;
 
     const outcomes = await Promise.all(
-      targets.map(async (row): Promise<DispatchOutcome | null> => {
+      jobs.map(async ({ rule, row }): Promise<DispatchOutcome | null> => {
         const target = { notificationId: row.id };
+        const base = { id: row.id, name: row.name, ruleId: rule.id };
+        const template = resolveTemplate(rule.templates, library, event, row.implementation);
+        const log = { event, template, ruleId: rule.id };
         let agent: NotificationAgent;
         try {
-          agent = this.factory(row.implementation, row.settings, row.templates);
+          agent = this.factory(row.implementation, row.settings, undefined, undefined, template);
         } catch (err) {
           const message = redactSecrets(errorMessage(err), row.settings);
-          this.log?.warn({ error: message, notification: row.name }, 'notification connection is misconfigured');
+          this.log?.warn({ error: message, notification: row.name }, 'notification service is misconfigured');
           this.record(row.id, message);
-          this.deliveryLog.add(target, { event, templates: row.templates, state: 'failed', error: message, code: codeOf(err) });
-          return { id: row.id, name: row.name, ok: false, error: message };
+          this.deliveryLog.add(target, { ...log, state: 'failed', error: message, code: codeOf(err) });
+          return { ...base, ok: false, error: message };
         }
         if (!agent.supportedEvents.has(event.type)) return null;
-        const holding = row.respectQuietHours && isQuietAt(row.quietHours ?? globalQuiet, now);
+        const holding = rule.respectQuietHours && isQuietAt(rule.quietHours ?? globalQuiet, now);
         if (reminder && !holding) return null;
         const urgent = bypassesQuietHours(event);
         if (holding && !urgent) {
-          this.hold(row.id, event, 'quiet');
-          this.deliveryLog.add(target, { event, templates: row.templates, state: 'held' });
-          return { id: row.id, name: row.name, ok: true, held: true };
+          this.hold(row.id, rule.id, event, 'quiet');
+          this.deliveryLog.add(target, { ...log, state: 'held' });
+          return { ...base, ok: true, held: true };
         }
         const key = targetKey(target);
         if (urgent) this.limiter.note(key, now.getTime());
         else if (!this.limiter.take(key, row.rateLimitPerMinute, now.getTime())) {
-          this.hold(row.id, event, 'rate');
-          this.deliveryLog.add(target, { event, templates: row.templates, state: 'rateLimited' });
-          return { id: row.id, name: row.name, ok: true, held: true, rateLimited: true };
+          this.hold(row.id, rule.id, event, 'rate');
+          this.deliveryLog.add(target, { ...log, state: 'rateLimited' });
+          return { ...base, ok: true, held: true, rateLimited: true };
         }
         const result = await sendWithRetry(() => agent.send(event), {
           maxAttempts: row.maxAttempts,
@@ -339,8 +638,7 @@ export class NotificationsService {
           redact: (text) => redactSecrets(text, row.settings),
         });
         this.deliveryLog.add(target, {
-          event,
-          templates: row.templates,
+          ...log,
           state: result.ok ? 'sent' : 'failed',
           attempts: result.attempts,
           error: result.error,
@@ -348,14 +646,14 @@ export class NotificationsService {
         });
         if (result.ok) {
           this.record(row.id, undefined);
-          return { id: row.id, name: row.name, ok: true, attempts: result.attempts };
+          return { ...base, ok: true, attempts: result.attempts };
         }
         this.log?.warn(
-          { error: result.error, code: result.code, attempts: result.attempts, notification: row.name, event: event.type },
+          { error: result.error, code: result.code, attempts: result.attempts, notification: row.name, rule: rule.name, event: event.type },
           'notification failed',
         );
         this.record(row.id, result.error ?? 'failed');
-        return { id: row.id, name: row.name, ok: false, error: result.error ?? 'failed', attempts: result.attempts };
+        return { ...base, ok: false, error: result.error ?? 'failed', attempts: result.attempts };
       }),
     );
     return outcomes.filter((o): o is DispatchOutcome => o !== null);
@@ -371,39 +669,45 @@ export class NotificationsService {
     return this.db.select({ n: count() }).from(notificationHeld).get()?.n ?? 0;
   }
 
-  private hold(notificationId: number, event: NotificationEvent, reason: HeldReason): void {
-    this.db.insert(notificationHeld).values({ notificationId, event, heldAt: this.now().toISOString(), reason }).run();
+  private hold(notificationId: number, ruleId: number | null, event: NotificationEvent, reason: HeldReason): void {
+    this.db.insert(notificationHeld).values({ notificationId, ruleId, event, heldAt: this.now().toISOString(), reason }).run();
   }
 
   /**
-   * Send each connection what was held for it once it may: when its quiet hours (its own, or
-   * the global ones) are over, and when its rate limit has room again. One alert goes as
-   * itself, more as a single `heldAlerts` batch. Delivered (and expired) rows are deleted; a
-   * failed send keeps them for the next try. Returns the number of alerts delivered.
+   * Send each service what was held for it once it may: when the quiet hours of the
+   * notification that held it (its own, or the global ones) are over, and when the service's
+   * rate limit has room again. One alert goes as itself, more as a single `heldAlerts` batch
+   * (dressed by the first alert's notification). Delivered (and expired) rows are deleted; a
+   * failed send keeps them for the next try. Alerts held before notifications existed (no
+   * rule) follow the service's own old settings. Returns the number of alerts delivered.
    */
   async flushHeld(): Promise<number> {
     const cutoff = new Date(this.now().getTime() - HELD_ALERT_MAX_AGE_MS).toISOString();
     this.db.delete(notificationHeld).where(lt(notificationHeld.heldAt, cutoff)).run();
     const held = this.db.select().from(notificationHeld).orderBy(asc(notificationHeld.id)).all();
     if (held.length === 0) return 0;
-    const byConnection = new Map<number, typeof held>();
-    for (const h of held) byConnection.set(h.notificationId, [...(byConnection.get(h.notificationId) ?? []), h]);
+    const byService = new Map<number, NotificationHeldRow[]>();
+    for (const h of held) byService.set(h.notificationId, [...(byService.get(h.notificationId) ?? []), h]);
     const rows = new Map(this.rows().map((r) => [r.id, r]));
+    const rules = new Map(this.ruleRows().map((r) => [r.id, r]));
+    const library: TemplateLibrary = readLibrary(this.db);
     const globalQuiet = this.quietHours();
     const now = this.now();
     let delivered = 0;
-    for (const [id, items] of byConnection) {
+    for (const [id, items] of byService) {
       const row = rows.get(id);
       if (!row || !row.enabled) {
         this.db.delete(notificationHeld).where(inArray(notificationHeld.id, items.map((h) => h.id))).run();
         continue;
       }
-      // Nothing leaves while the connection is in its quiet hours, rate-limited alerts included.
-      if (row.respectQuietHours && isQuietAt(row.quietHours ?? globalQuiet, now)) continue;
+      const first = items[0]!;
+      const rule = first.ruleId != null ? rules.get(first.ruleId) : undefined;
+      const quiet = rule ? { respect: rule.respectQuietHours, hours: rule.quietHours } : { respect: row.respectQuietHours, hours: row.quietHours };
+      // Nothing leaves while the quiet hours last, rate-limited alerts included.
+      if (quiet.respect && isQuietAt(quiet.hours ?? globalQuiet, now)) continue;
       const key = targetKey({ notificationId: id });
       if (!this.limiter.hasRoom(key, row.rateLimitPerMinute, now.getTime())) continue;
       const ids = items.map((h) => h.id);
-      const first = items[0]!;
       const event: NotificationEvent =
         items.length === 1
           ? first.event
@@ -416,9 +720,11 @@ export class NotificationsService {
               heldSince: first.heldAt,
             };
       this.limiter.note(key, now.getTime());
+      // Old held rows (no notification) keep the connection's own templates.
+      const template = first.ruleId != null ? resolveTemplate(rule?.templates, library, event, row.implementation) : undefined;
       let agent: NotificationAgent;
       try {
-        agent = this.factory(row.implementation, row.settings, row.templates);
+        agent = template ? this.factory(row.implementation, row.settings, undefined, undefined, template) : this.factory(row.implementation, row.settings, row.templates);
       } catch (err) {
         this.record(id, redactSecrets(errorMessage(err), row.settings));
         continue;
@@ -430,7 +736,15 @@ export class NotificationsService {
       });
       this.deliveryLog.add(
         { notificationId: id },
-        { event, templates: row.templates, state: result.ok ? 'sent' : 'failed', attempts: result.attempts, error: result.error, code: result.code },
+        {
+          event,
+          ...(template ? { template } : { templates: row.templates }),
+          ruleId: rule?.id,
+          state: result.ok ? 'sent' : 'failed',
+          attempts: result.attempts,
+          error: result.error,
+          code: result.code,
+        },
       );
       if (result.ok) {
         this.record(id, undefined);
@@ -674,37 +988,19 @@ export function normalizeTemplates(templates: NotificationTemplates): Notificati
   return out;
 }
 
-/** What the template editor shows: `req.template` rendered against a sample event. */
+/** What the template editor shows: `req.template` rendered against a built-in sample event. */
 export function previewTemplate(
   req: NotificationPreviewRequest,
   instanceName: string,
   now: Date,
   applicationUrl = 'https://arclight.example.com',
 ): NotificationPreview {
-  const key = req.eventType;
-  if (key !== 'default' && !(NOTIFICATION_EVENT_TYPES as readonly string[]).includes(key)) {
-    throw new NotificationsError('VALIDATION', `Unknown event type "${key}"`);
+  try {
+    return renderPreview(null, req, instanceName, now, applicationUrl);
+  } catch (err) {
+    if (err instanceof TemplateKeyError) throw new NotificationsError('VALIDATION', err.message);
+    throw err;
   }
-  const type: NotificationEventType = key === 'default' ? 'import' : (key as NotificationEventType);
-  const event = sampleEvent(type, instanceName, applicationUrl, now);
-  const base = formatEvent(event);
-  const template = req.template ?? {};
-  const error = [template.title, template.body].map((t) => (t ? validateTemplate(t) : undefined)).find(Boolean);
-  const formatted = error ? base : applyTemplate(event, base, { [type]: template });
-  const values: Record<string, string> = {};
-  for (const [name, value] of Object.entries(templateContext(event, base))) {
-    if (name === 'event' || value === undefined || value === null) continue;
-    values[name] = typeof value === 'string' ? value : String(value);
-  }
-  return {
-    subject: formatted.subject,
-    title: formatted.title,
-    body: formatted.body,
-    ...(formatted.link ? { link: formatted.link } : {}),
-    ...(formatted.posterUrl ? { posterUrl: formatted.posterUrl } : {}),
-    ...(error ? { error } : {}),
-    values,
-  };
 }
 
 function codeOf(err: unknown): string | undefined {
@@ -719,6 +1015,10 @@ function readQuietHours(db: Db): QuietHoursSettings {
   } catch {
     return { enabled: false, start: '22:00', end: '07:00', days: [] };
   }
+}
+
+function ruleNotFound(id: number): NotificationsError {
+  return new NotificationsError('NOT_FOUND', `Notification rule ${id} not found`);
 }
 
 function notFound(id: number): NotificationsError {
