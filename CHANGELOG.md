@@ -9,6 +9,8 @@ at the end of this file.
 
 ## [Unreleased]
 
+## [0.29.0] - 2026-11-30
+
 ### Added
 - **Notifications and services are now separate:** a *service* is where alerts go (Discord, email, ntfy and the rest). A *notification* says which events to send and to which services, with its own quiet hours and wording. One notification can send to several services. Each service gets an event only once, even when two notifications match it.
 - **Template library:** set the wording for each event once and every notification uses it. Each event has a **Message** template (title, body, image) for chat and push services, and an **Email** template (subject, headline, body, banner, details on or off, button label, Resend template) for email services. A notification can override any event's template.
