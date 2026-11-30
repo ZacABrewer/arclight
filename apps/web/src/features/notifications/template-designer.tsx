@@ -1,4 +1,4 @@
-import { useId, useMemo, useRef, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import type {
   NotificationCatalog,
   NotificationEmailTemplate,
@@ -23,6 +23,52 @@ import './notifications.css';
 // notification's own overrides.
 
 export type TemplateChannel = 'email' | 'message';
+
+/**
+ * The email preview, sized to fit its content so the page scrolls over it. A fixed-height
+ * frame scrolled on its own and caught the mouse wheel, so the Templates page seemed stuck.
+ * `allow-same-origin` (without `allow-scripts`) lets us measure the content; scripts in the
+ * email still never run.
+ */
+function EmailFrame({ title, html }: { title: string; html: string }) {
+  const ref = useRef<HTMLIFrameElement>(null);
+  const [height, setHeight] = useState<number>();
+  useEffect(() => {
+    const frame = ref.current;
+    if (!frame) return;
+    const measure = () => {
+      const doc = frame.contentDocument;
+      if (doc?.documentElement) setHeight(doc.documentElement.scrollHeight);
+    };
+    let observer: ResizeObserver | undefined;
+    const onLoad = () => {
+      measure();
+      observer?.disconnect();
+      const body = frame.contentDocument?.body;
+      if (body && typeof ResizeObserver !== 'undefined') {
+        observer = new ResizeObserver(measure);
+        observer.observe(body);
+      }
+    };
+    frame.addEventListener('load', onLoad);
+    if (frame.contentDocument?.readyState === 'complete' && frame.contentDocument.body?.childElementCount) onLoad();
+    return () => {
+      frame.removeEventListener('load', onLoad);
+      observer?.disconnect();
+    };
+  }, []);
+  return (
+    <iframe
+      ref={ref}
+      className="al-tpl-email__frame"
+      title={title}
+      sandbox="allow-same-origin"
+      scrolling="no"
+      srcDoc={html}
+      style={height ? { height } : undefined}
+    />
+  );
+}
 
 /** Variable groups in display order; unknown groups follow. */
 const VARIABLE_GROUPS = ['Media', 'Artwork', 'Download', 'Request', 'System'];
@@ -266,7 +312,7 @@ export function TemplateEntryEditor({ eventKey, value, onChange, catalog, fallba
                   <span className="al-caption">{t('notify.tpl.field.subject')}</span> <strong>{data.subject}</strong>
                 </div>
                 {data.html ? (
-                  <iframe className="al-tpl-email__frame" title={t('notify.tpl.emailPreview')} sandbox="" srcDoc={data.html} />
+                  <EmailFrame title={t('notify.tpl.emailPreview')} html={data.html} />
                 ) : (
                   <div className="al-template-preview__card">
                     <strong className="al-template-preview__title">{data.title}</strong>

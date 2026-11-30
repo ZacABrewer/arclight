@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { GRAB, HEALTH_ISSUE, IMPORT } from '../../fixtures/events.js';
 import { createAgent } from '../index.js';
+import type { SmtpConnect } from '../smtp.js';
 import { fakeSmtp } from '../test-utils.js';
 import { EmailAgent, encodeHeaderValue } from './email.js';
 
@@ -76,6 +77,36 @@ describe('EmailAgent', () => {
     expect(commands).toContain('STARTTLS');
     expect(commands.filter((c) => c.startsWith('RCPT TO'))).toEqual(['RCPT TO:<a@example.com>', 'RCPT TO:<c@example.com>', 'RCPT TO:<hidden@example.com>']);
     expect(commands.find((c) => c.startsWith('From:'))).toContain('Subject: [Arclight] Episode Grabbed');
+  });
+
+  it('puts Bcc-only recipients out of sight and addresses the message to the sender', () => {
+    const agent = new EmailAgent({ ...SETTINGS, to: [], cc: [], bcc: ['x@example.com', 'y@example.com', 'X@example.com'], security: 'starttls', subjectPrefix: '', format: 'text' });
+    const message = agent.buildMessage(GRAB);
+    expect(message.recipients).toEqual(['x@example.com', 'y@example.com']);
+    const headers = message.raw.split('\r\n\r\n')[0]!;
+    expect(headers).toContain('To: mt@example.com');
+    expect(headers).not.toContain('x@example.com');
+    expect(headers).not.toContain('y@example.com');
+    expect(headers).not.toMatch(/^(Cc|Bcc):/m);
+  });
+
+  it('sends one SMTP transaction per 50 recipients', async () => {
+    const bcc = Array.from({ length: 60 }, (_, i) => `u${i}@example.com`);
+    const script = (n: number) => [...OK_SCRIPT.slice(0, 5), ...Array.from({ length: n }, () => '250 ok\r\n'), ...OK_SCRIPT.slice(8)];
+    const servers = [fakeSmtp(script(50)), fakeSmtp(script(10))];
+    let calls = 0;
+    const connect: SmtpConnect = (opts) => servers[calls++]!.connect(opts);
+    const agent = createAgent('email', { ...SETTINGS, to: [], cc: [], bcc }, { connect });
+    await agent.send(GRAB);
+    expect(calls).toBe(2);
+    const rcpts = servers.map((s) => s.connections[0]!.commands().filter((x) => x.startsWith('RCPT TO')).length);
+    expect(rcpts).toEqual([50, 10]);
+  });
+
+  it('fails with a clear error when there is nobody to send to', async () => {
+    const settings = { host: 'smtp.example', from: 'mt@example.com' };
+    const agent = createAgent('email', settings, { connect: fakeSmtp([]).connect });
+    await expect(agent.send(GRAB)).rejects.toMatchObject({ code: 'invalidSettings', message: 'No recipients: pick users or add email addresses on the notification' });
   });
 
   it('surfaces SMTP failures from test()', async () => {

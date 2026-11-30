@@ -14,6 +14,7 @@ import { formatEvent, type FormattedEvent } from '../format.js';
 import { httpRequest, type FetchLike } from '../http.js';
 import { emailDesign, TEMPLATE_KEYS, TEMPLATE_VARIABLES, templateContext } from '../template.js';
 import type { NotificationAgentKind, NotificationEvent, NotificationEventType } from '../types.js';
+import { chunk, noRecipientsError, uniqueAddresses } from '../email-recipients.js';
 import { BaseAgent, MESSAGE_EVENTS, type AgentDeps } from './base.js';
 
 export const RESEND_URL = 'https://api.resend.com/emails';
@@ -27,9 +28,15 @@ const TEMPLATE_KEY_SET: ReadonlySet<string> = new Set(TEMPLATE_KEYS);
 export const ResendSettings = z.object({
   apiKey: z.string().min(1).describe('A Resend API key with sending access (starts with re_).'),
   from: z.email().describe('Sender address on a domain you verified in Resend.'),
-  to: z.array(z.email()).min(1).max(RESEND_MAX_TO).describe('Recipients (at most 50).'),
-  cc: z.array(z.email()).default([]).describe('CC recipients.'),
-  bcc: z.array(z.email()).default([]).describe('BCC recipients.'),
+  to: z
+    .array(z.email())
+    .max(RESEND_MAX_TO)
+    .default([])
+    .describe(
+      'Fallback recipients (at most 50). Each notification normally picks its own recipients (users or addresses); this list is used only when it has none.',
+    ),
+  cc: z.array(z.email()).default([]).describe('CC recipients (fallback only, with To).'),
+  bcc: z.array(z.email()).default([]).describe('BCC recipients (fallback only, with To).'),
   replyTo: z.email().optional().describe('Where replies go. Leave blank to reply to the sender.'),
   subjectPrefix: z.string().max(100).default('[Arclight]').describe('Prepended to every subject line.'),
   templates: z
@@ -118,6 +125,30 @@ export class ResendAgent extends BaseAgent {
     return t[type] ?? t['default'];
   }
 
+  /**
+   * The emails one event goes out as. Bcc is sent in batches of 50 (Resend's limit per
+   * field): the first email carries the To and Cc, later ones only a batch of Bcc. An email
+   * without To (the notification's recipients are all Bcc) is addressed to the sender, so
+   * recipients never see each other.
+   */
+  buildEmails(event: NotificationEvent): ResendEmail[] {
+    const to = uniqueAddresses(this.settings.to ?? []);
+    const cc = uniqueAddresses(this.settings.cc ?? []);
+    const shown = new Set([...to, ...cc].map((a) => a.toLowerCase()));
+    const bcc = uniqueAddresses(this.settings.bcc ?? []).filter((a) => !shown.has(a.toLowerCase()));
+    if (to.length + cc.length + bcc.length === 0) throw noRecipientsError(this.kind);
+    const email = this.buildEmail(event);
+    return chunk(bcc).map((batch, i) => {
+      const { cc: _cc, bcc: _bcc, ...rest } = email;
+      return {
+        ...rest,
+        to: i === 0 && to.length ? to : [this.settings.from],
+        ...(i === 0 && cc.length ? { cc } : {}),
+        ...(batch.length ? { bcc: batch } : {}),
+      };
+    });
+  }
+
   buildEmail(event: NotificationEvent): ResendEmail {
     const formatted = this.format(event);
     const design = this.template ? emailDesign(event, formatted, this.template.email) : undefined;
@@ -155,6 +186,6 @@ export class ResendAgent extends BaseAgent {
   }
 
   protected async deliver(event: NotificationEvent): Promise<void> {
-    await sendResendEmail(this.fetch, this.settings.apiKey, this.buildEmail(event));
+    for (const email of this.buildEmails(event)) await sendResendEmail(this.fetch, this.settings.apiKey, email);
   }
 }

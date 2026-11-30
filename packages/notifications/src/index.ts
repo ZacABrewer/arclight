@@ -93,6 +93,7 @@ export { type FetchLike } from './http.js';
 export { emailLayout, emailButton, escapeHtml, proseOf, renderEventEmail, safeUrl, textToHtml, SEVERITY_COLORS, type EmailLayoutOptions, type RenderedEmail } from './email-html.js';
 export { buildMimeMessage, encodeHeaderValue, type MimeInput } from './mime.js';
 export { sendResendEmail, resendVariables, resendVariableName, RESEND_TEMPLATE_VARIABLES, RESEND_MAX_TO, RESEND_URL, type ResendEmail } from './agents/resend.js';
+export { EMAIL_RECIPIENT_BATCH, NO_RECIPIENTS_MESSAGE, noRecipientsError, uniqueAddresses } from './email-recipients.js';
 export { sendMail, connectSmtp, SmtpReplyParser, type SmtpConnect, type SmtpConnection, type SmtpReply } from './smtp.js';
 export { type AgentDeps, testEvent, ALL_EVENTS, MESSAGE_EVENTS, LIBRARY_EVENTS } from './agents/base.js';
 export { DiscordAgent, TelegramAgent, WebhookAgent, EmailAgent, CustomScriptAgent, NtfyAgent, GotifyAgent, PushoverAgent, MediaBrowserAgent, PlexAgent };

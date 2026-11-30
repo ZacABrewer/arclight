@@ -5,6 +5,7 @@ import {
   NotificationInput,
   NotificationPreview,
   NotificationPreviewRequest,
+  NotificationRecipientOption,
   NotificationRule,
   NotificationRuleInput,
   NotificationRuleTestResult,
@@ -134,6 +135,13 @@ export function notificationsRoutes(
     // ---- notifications (rules): which events go to which services ----
 
     app.get('/notification/rule', { schema: { response: { 200: z.array(NotificationRule) } } }, async () => service.listRules());
+
+    // Users with an email address, for the recipients of email notifications.
+    app.get(
+      '/notification/recipient-options',
+      { schema: { response: { 200: z.array(NotificationRecipientOption) } } },
+      async () => service.recipientOptions(),
+    );
 
     app.post(
       '/notification/rule',

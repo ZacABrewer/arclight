@@ -2,6 +2,8 @@ import { useState } from 'react';
 import { useCreateTag, useTags } from '../../hooks/library.js';
 import { Button, Checkbox, Input } from '../../arclight/index.js';
 import './media-kit.css';
+import { TagBrowser } from '../forms/tag-browser.js';
+import '../forms/forms.css';
 import { t } from '../../i18n/index.js';
 
 /** Checkbox list of existing tags plus an inline "New tag" field. */
@@ -9,8 +11,6 @@ export function TagPicker({ value, onChange }: { value: readonly number[]; onCha
   const tags = useTags();
   const create = useCreateTag();
   const [label, setLabel] = useState('');
-
-  const toggle = (id: number) => onChange(value.includes(id) ? value.filter((v) => v !== id) : [...value, id]);
 
   const add = () => {
     const trimmed = label.trim();
@@ -25,12 +25,15 @@ export function TagPicker({ value, onChange }: { value: readonly number[]; onCha
 
   return (
     <div className="mk-stack-sm">
-      <div className="mk-row" role="group" aria-label={t('common.tags')}>
-        {(tags.data ?? []).map((item) => (
-          <Checkbox key={item.id} label={item.label} checked={value.includes(item.id)} onChange={() => toggle(item.id)} />
-        ))}
-        {tags.data?.length === 0 ? <span className="mk-muted">{t('components.media.tagPicker.noTagsYet')}</span> : null}
-      </div>
+      {tags.data && tags.data.length > 0 ? (
+        <TagBrowser
+          tags={tags.data}
+          value={value}
+          onChange={onChange}
+          renderItem={(item, on, toggleItem, text) => <Checkbox key={item.id} label={text} checked={on} onChange={toggleItem} />}
+        />
+      ) : null}
+      {tags.data?.length === 0 ? <span className="mk-muted">{t('components.media.tagPicker.noTagsYet')}</span> : null}
       <div className="mk-row" style={{ flexWrap: 'nowrap' }}>
         <Input
           aria-label={t('components.media.tagPicker.newTag')}

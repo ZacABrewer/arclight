@@ -78,3 +78,11 @@
   .al-tpl-email__frame { min-height: 360px; }
 }
 .al-tpl-layout--compact { grid-template-columns: minmax(160px, 200px) minmax(0, 1fr); }
+
+/* Recipients of email notifications: user picker plus address chips. */
+.al-recipients { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.al-recipients > .al-caption { margin: 0; }
+.al-recipient-users, .al-recipient-emails { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.al-recipient-users .mt-multi { max-width: 100%; }
+.al-recipient-chips { display: flex; flex-wrap: wrap; gap: 6px; min-width: 0; }
+.al-recipient-chips .al-tag { max-width: 100%; overflow-wrap: anywhere; }

@@ -577,6 +577,27 @@ export interface NotificationCatalog {
 // ---- notifications (rules) -------------------------------------------------------------------
 
 /**
+ * Who an email notification goes to: users (by id; those with an email address) plus extra
+ * addresses. Only email services use it; empty falls back to the service's own To list.
+ */
+export const NotificationRecipients = z.object({
+  userIds: z.array(z.number().int().positive()).max(500).default([]),
+  emails: z.array(z.string().trim().email().max(254)).max(500).default([]),
+});
+export type NotificationRecipients = z.infer<typeof NotificationRecipients>;
+
+export const EMPTY_NOTIFICATION_RECIPIENTS: NotificationRecipients = { userIds: [], emails: [] };
+
+/** Whether a recipients value names anyone. */
+export function hasRecipients(r: Partial<NotificationRecipients> | null | undefined): boolean {
+  return !!r && ((r.userIds?.length ?? 0) > 0 || (r.emails?.length ?? 0) > 0);
+}
+
+/** GET /notification/recipient-options: users who have an email address. */
+export const NotificationRecipientOption = z.object({ id: z.number().int(), username: z.string(), email: z.string() });
+export type NotificationRecipientOption = z.infer<typeof NotificationRecipientOption>;
+
+/**
  * A notification: which events go to which services, with filters, quiet hours and optional
  * per-event template overrides (the template library applies otherwise).
  */
@@ -599,6 +620,8 @@ export const NotificationRule = z.object({
   quietHours: QuietHoursSettings.nullable(),
   /** Overrides of the template library, keyed by event key, event type or `default`. Usually empty. */
   templates: NotificationTemplateEntries,
+  /** Email services only: who gets it. Empty uses each email service's own To list. */
+  recipients: NotificationRecipients,
   status: NotificationDeliveryStatus,
   addedAt: z.string(),
   updatedAt: z.string(),
@@ -617,6 +640,7 @@ export const NotificationRuleInput = z.object({
   respectQuietHours: z.boolean().default(true),
   quietHours: QuietHoursSettings.nullable().default(null),
   templates: NotificationTemplateEntries.default({}),
+  recipients: NotificationRecipients.default({ userIds: [], emails: [] }),
 });
 export type NotificationRuleInput = z.infer<typeof NotificationRuleInput>;
 export type NotificationRuleInputRaw = z.input<typeof NotificationRuleInput>;

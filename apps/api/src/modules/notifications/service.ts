@@ -4,6 +4,7 @@ import { z } from 'zod';
 import {
   createAgent,
   NotificationError,
+  uniqueAddresses,
   parseAgentSettings,
   redactSecrets,
   TEMPLATE_KEYS,
@@ -17,6 +18,8 @@ import {
   type ResolvedTemplate,
 } from '@arclight/notifications';
 import {
+  channelOf,
+  hasRecipients,
   NOTIFICATION_TRIGGERS,
   NotificationInput,
   NotificationRuleInput,
@@ -25,6 +28,8 @@ import {
   NotificationTestRequest,
   type NotificationCatalog,
   type NotificationConnection,
+  type NotificationRecipientOption,
+  type NotificationRecipients,
   type NotificationRule,
   type NotificationRuleInputRaw,
   type NotificationRuleTestResult,
@@ -70,6 +75,7 @@ import {
   uniqueRuleName,
   type TemplateLibrary,
 } from './rules.js';
+import { recipientOptions, recipientsKey, resolveRecipients, settingsForRecipients, unknownUserIds } from './recipients.js';
 import { buildCatalog, deleteLibraryEntry, libraryEntries, putLibraryEntry, readLibrary, renderPreview, sampleItems, TemplateKeyError } from './templates.js';
 
 export type NotificationsErrorCode = 'NOT_FOUND' | 'VALIDATION' | 'CONFLICT';
@@ -399,6 +405,7 @@ export class NotificationsService {
     const rule = this.requireRule(id);
     const services = new Map(this.rows().map((r) => [r.id, r]));
     const library = readLibrary(this.db);
+    const addresses = resolveRecipients(this.db, rule.recipients);
     const results: NotificationRuleTestResult = [];
     for (const serviceId of rule.serviceIds) {
       const row = services.get(serviceId);
@@ -407,7 +414,7 @@ export class NotificationsService {
       const template = resolveTemplate(rule.templates, library, event, row.implementation);
       let result: NotificationTestResult;
       try {
-        const agent = this.factory(row.implementation, row.settings, undefined, undefined, template);
+        const agent = this.factory(row.implementation, settingsForRecipients(row, addresses), undefined, undefined, template);
         await agent.send(event);
         result = { ok: true };
       } catch (err) {
@@ -445,6 +452,7 @@ export class NotificationsService {
       respectQuietHours: row.respectQuietHours,
       quietHours: row.quietHours ?? null,
       templates: row.templates,
+      recipients: { userIds: row.recipients?.userIds ?? [], emails: row.recipients?.emails ?? [] },
       status: this.deliveryLog.status({ ruleId: row.id }),
       addedAt: row.addedAt,
       updatedAt: row.updatedAt,
@@ -462,6 +470,12 @@ export class NotificationsService {
     if (missing !== undefined) throw new NotificationsError('VALIDATION', `Service ${missing} does not exist`);
     const templates = cleanTemplateEntries(input.templates);
     if (!templates.ok) throw new NotificationsError('VALIDATION', templates.error);
+    const recipients: NotificationRecipients = {
+      userIds: [...new Set(input.recipients.userIds)],
+      emails: uniqueAddresses(input.recipients.emails),
+    };
+    const unknownUser = unknownUserIds(this.db, recipients.userIds)[0];
+    if (unknownUser !== undefined) throw new NotificationsError('VALIDATION', `User ${unknownUser} does not exist`);
     return {
       name: input.name,
       enabled: input.enabled,
@@ -477,7 +491,13 @@ export class NotificationsService {
       respectQuietHours: input.respectQuietHours,
       quietHours: input.quietHours,
       templates: templates.value,
+      recipients,
     };
+  }
+
+  /** Users with an email address, for the recipient picker of email notifications. */
+  recipientOptions(): NotificationRecipientOption[] {
+    return recipientOptions(this.db);
   }
 
   private assertUniqueRuleName(name: string, selfId: number | null): void {
@@ -581,17 +601,11 @@ export class NotificationsService {
       });
 
     const services = new Map(this.rows().map((r) => [r.id, r]));
-    const seen = new Set<number>();
-    const jobs: Array<{ rule: NotificationRuleRow; row: NotificationRow }> = [];
-    for (const rule of rules) {
-      if (!tagsMatch(rule)) continue;
-      for (const serviceId of rule.serviceIds) {
-        const row = services.get(serviceId);
-        if (!row || !row.enabled || seen.has(serviceId)) continue;
-        seen.add(serviceId);
-        jobs.push({ rule, row });
-      }
-    }
+    const jobs = planDeliveries(
+      rules.filter(tagsMatch),
+      services,
+      (rule) => resolveRecipients(this.db, rule.recipients),
+    );
     if (jobs.length === 0) return [];
 
     const library = readLibrary(this.db);
@@ -601,14 +615,14 @@ export class NotificationsService {
     const reminder = event.type === 'killSwitch' && event.pausedMinutes !== undefined;
 
     const outcomes = await Promise.all(
-      jobs.map(async ({ rule, row }): Promise<DispatchOutcome | null> => {
+      jobs.map(async ({ rule, row, recipients }): Promise<DispatchOutcome | null> => {
         const target = { notificationId: row.id };
         const base = { id: row.id, name: row.name, ruleId: rule.id };
         const template = resolveTemplate(rule.templates, library, event, row.implementation);
         const log = { event, template, ruleId: rule.id };
         let agent: NotificationAgent;
         try {
-          agent = this.factory(row.implementation, row.settings, undefined, undefined, template);
+          agent = this.factory(row.implementation, settingsForRecipients(row, recipients), undefined, undefined, template);
         } catch (err) {
           const message = redactSecrets(errorMessage(err), row.settings);
           this.log?.warn({ error: message, notification: row.name }, 'notification service is misconfigured');
@@ -686,15 +700,31 @@ export class NotificationsService {
     this.db.delete(notificationHeld).where(lt(notificationHeld.heldAt, cutoff)).run();
     const held = this.db.select().from(notificationHeld).orderBy(asc(notificationHeld.id)).all();
     if (held.length === 0) return 0;
-    const byService = new Map<number, NotificationHeldRow[]>();
-    for (const h of held) byService.set(h.notificationId, [...(byService.get(h.notificationId) ?? []), h]);
     const rows = new Map(this.rows().map((r) => [r.id, r]));
     const rules = new Map(this.ruleRows().map((r) => [r.id, r]));
+    // Email services send held alerts once per recipient set: alerts held by notifications
+    // with different recipients never share an email.
+    const addressesOf = new Map<number, string[]>();
+    const heldAddresses = (h: NotificationHeldRow): string[] => {
+      const rule = h.ruleId != null ? rules.get(h.ruleId) : undefined;
+      if (!rule || channelOf(rows.get(h.notificationId)?.implementation ?? '') !== 'email') return [];
+      let addresses = addressesOf.get(rule.id);
+      if (!addresses) addressesOf.set(rule.id, (addresses = resolveRecipients(this.db, rule.recipients)));
+      return addresses;
+    };
+    const groups = new Map<string, { id: number; addresses: string[]; items: NotificationHeldRow[] }>();
+    for (const h of held) {
+      const addresses = heldAddresses(h);
+      const key = `${h.notificationId}|${recipientsKey(addresses)}`;
+      const group = groups.get(key) ?? { id: h.notificationId, addresses, items: [] };
+      group.items.push(h);
+      groups.set(key, group);
+    }
     const library: TemplateLibrary = readLibrary(this.db);
     const globalQuiet = this.quietHours();
     const now = this.now();
     let delivered = 0;
-    for (const [id, items] of byService) {
+    for (const { id, addresses, items } of groups.values()) {
       const row = rows.get(id);
       if (!row || !row.enabled) {
         this.db.delete(notificationHeld).where(inArray(notificationHeld.id, items.map((h) => h.id))).run();
@@ -724,7 +754,8 @@ export class NotificationsService {
       const template = first.ruleId != null ? resolveTemplate(rule?.templates, library, event, row.implementation) : undefined;
       let agent: NotificationAgent;
       try {
-        agent = template ? this.factory(row.implementation, row.settings, undefined, undefined, template) : this.factory(row.implementation, row.settings, row.templates);
+        const settings = settingsForRecipients(row, addresses);
+        agent = template ? this.factory(row.implementation, settings, undefined, undefined, template) : this.factory(row.implementation, settings, row.templates);
       } catch (err) {
         this.record(id, redactSecrets(errorMessage(err), row.settings));
         continue;
@@ -855,6 +886,60 @@ export class NotificationsService {
     if (!row) throw notFound(id);
     return row;
   }
+}
+
+export interface PlannedDelivery {
+  rule: NotificationRuleRow;
+  row: NotificationRow;
+  /** Email services: the addresses this delivery goes to (Bcc). Undefined: the service's own To. */
+  recipients?: string[];
+}
+
+/**
+ * Which rule sends `event` through which service, rules in id order. A service hears an event
+ * once (the first rule decides quiet hours and templates), except email services, which
+ * dedupe per address: a later rule still sends to the addresses earlier rules did not cover,
+ * so two notifications with different recipients on one email service both arrive and nobody
+ * gets the same alert twice. A rule without (resolvable) recipients uses the service's own
+ * To list, once per service.
+ */
+export function planDeliveries(
+  rules: readonly NotificationRuleRow[],
+  services: ReadonlyMap<number, NotificationRow>,
+  resolve: (rule: NotificationRuleRow) => string[],
+): PlannedDelivery[] {
+  const seen = new Set<number>();
+  const covered = new Map<number, Set<string>>();
+  const fallbackSent = new Set<number>();
+  const resolved = new Map<number, string[]>();
+  const jobs: PlannedDelivery[] = [];
+  for (const rule of rules) {
+    for (const serviceId of rule.serviceIds) {
+      const row = services.get(serviceId);
+      if (!row || !row.enabled) continue;
+      if (channelOf(row.implementation) !== 'email') {
+        if (seen.has(serviceId)) continue;
+        seen.add(serviceId);
+        jobs.push({ rule, row });
+        continue;
+      }
+      let addresses = resolved.get(rule.id);
+      if (!addresses) resolved.set(rule.id, (addresses = hasRecipients(rule.recipients) ? resolve(rule) : []));
+      if (addresses.length === 0) {
+        if (fallbackSent.has(serviceId)) continue;
+        fallbackSent.add(serviceId);
+        jobs.push({ rule, row });
+        continue;
+      }
+      const done = covered.get(serviceId) ?? new Set<string>();
+      covered.set(serviceId, done);
+      const fresh = addresses.filter((a) => !done.has(a.toLowerCase()));
+      if (fresh.length === 0) continue;
+      for (const a of fresh) done.add(a.toLowerCase());
+      jobs.push({ rule, row, recipients: fresh });
+    }
+  }
+  return jobs;
 }
 
 /** Trigger flag (and health severity rule) check for one connection. */
