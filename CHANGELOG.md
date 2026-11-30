@@ -9,6 +9,10 @@ at the end of this file.
 
 ## [Unreleased]
 
+### Added
+- **Designed HTML emails:** alert emails now use an Arclight design with a header in the event's colour, the poster, the headline, a details table and **Open in Arclight**, **Approve** and **Decline** buttons. A plain-text copy goes along for mail apps that don't show HTML. The weekly newsletter uses the same design. The Email connection has a **Format** setting if you prefer plain text.
+- **Resend connection:** sends email through Resend's API. Pick a Resend template (ID or alias) for each event, or a `default` one, and Arclight fills in variables such as `{{{MEDIA_TITLE}}}`, `{{{POSTER_URL}}}` and `{{{ACTION_URL}}}`. Events without a template get the built-in design. Request emails to users and the weekly newsletter can go through Resend too.
+
 ## [0.28.2] - 2026-11-26
 
 ### Added

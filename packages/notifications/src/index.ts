@@ -38,6 +38,7 @@ import { TwilioAgent } from './agents/twilio.js';
 import { AppriseAgent } from './agents/apprise.js';
 import { NotifiarrAgent } from './agents/notifiarr.js';
 import { LunaSeaAgent } from './agents/lunasea.js';
+import { ResendAgent } from './agents/resend.js';
 
 import { agentSettingsSchemas, type AgentSettingsInputMap, type AgentSettingsMap } from './settings.js';
 import { NOTIFICATION_AGENT_KINDS, NotificationError, type NotificationAgent, type NotificationAgentKind } from './types.js';
@@ -89,6 +90,9 @@ export {
   type ServerInfo,
 } from './media-server.js';
 export { type FetchLike } from './http.js';
+export { emailLayout, emailButton, escapeHtml, renderEventEmail, safeUrl, textToHtml, SEVERITY_COLORS, type EmailLayoutOptions, type RenderedEmail } from './email-html.js';
+export { buildMimeMessage, encodeHeaderValue, type MimeInput } from './mime.js';
+export { sendResendEmail, resendVariables, resendVariableName, RESEND_TEMPLATE_VARIABLES, RESEND_MAX_TO, RESEND_URL, type ResendEmail } from './agents/resend.js';
 export { sendMail, connectSmtp, SmtpReplyParser, type SmtpConnect, type SmtpConnection, type SmtpReply } from './smtp.js';
 export { type AgentDeps, testEvent, ALL_EVENTS, MESSAGE_EVENTS, LIBRARY_EVENTS } from './agents/base.js';
 export { DiscordAgent, TelegramAgent, WebhookAgent, EmailAgent, CustomScriptAgent, NtfyAgent, GotifyAgent, PushoverAgent, MediaBrowserAgent, PlexAgent };
@@ -111,6 +115,7 @@ export {
   AppriseAgent,
   NotifiarrAgent,
   LunaSeaAgent,
+  ResendAgent,
 };
 export * from './template.js';
 export { sampleEvent } from './samples.js';
@@ -206,6 +211,8 @@ export function createAgent<K extends NotificationAgentKind>(
       return new NotifiarrAgent(parseAgentSettings('notifiarr', settings), deps);
     case 'lunasea':
       return new LunaSeaAgent(parseAgentSettings('lunasea', settings), deps);
+    case 'resend':
+      return new ResendAgent(parseAgentSettings('resend', settings), deps);
   }
   // Every kind is handled above; TypeScript narrows `kind` to never here.
   throw new NotificationError('webhook', 'invalidSettings', `Unhandled agent kind "${String(kind)}"`);

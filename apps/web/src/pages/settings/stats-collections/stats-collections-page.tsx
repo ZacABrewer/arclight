@@ -138,7 +138,7 @@ function Form({ data }: { data: Combined }) {
   const setLeaving = (patch: Partial<CollectionsSettings['leavingSoon']>) =>
     draft.set((d) => ({ ...d, collections: { ...d.collections, leavingSoon: { ...d.collections.leavingSoon, ...patch } } }));
   const errors = statsCollectionsErrors(v);
-  const emailConnections = (notifications.data ?? []).filter((n) => n.implementation === 'email');
+  const emailConnections = (notifications.data ?? []).filter((n) => n.implementation === 'email' || n.implementation === 'resend');
   // Collections sync to Jellyfin and Emby only (watch history also covers Plex).
   const mediaServers = watchServers(servers.data ?? []).filter((s) => s.kind !== 'plex');
   const onSave = () => {

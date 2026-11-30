@@ -1,4 +1,5 @@
-import { randomBytes } from 'node:crypto';
+import { renderEventEmail } from '../email-html.js';
+import { buildMimeMessage, encodeHeaderValue } from '../mime.js';
 import type { EmailSettings } from '../settings.js';
 import { connectSmtp, sendMail, type SmtpConnect } from '../smtp.js';
 import type { NotificationEvent } from '../types.js';
@@ -12,16 +13,7 @@ export interface MailMessage {
   raw: string;
 }
 
-/** RFC 2047 "B" encoding for header values that are not plain ASCII. */
-export function encodeHeaderValue(value: string): string {
-  // eslint-disable-next-line no-control-regex
-  if (!/[^\x20-\x7e]/.test(value)) return value;
-  return `=?UTF-8?B?${Buffer.from(value, 'utf8').toString('base64')}?=`;
-}
-
-function wrap76(base64: string): string {
-  return base64.match(/.{1,76}/g)?.join('\r\n') ?? '';
-}
+export { encodeHeaderValue };
 
 export class EmailAgent extends BaseAgent {
   readonly kind = 'email' as const;
@@ -39,21 +31,18 @@ export class EmailAgent extends BaseAgent {
   buildMessage(event: NotificationEvent): MailMessage {
     const formatted = this.format(event);
     const subject = `${this.settings.subjectPrefix} ${formatted.subject}: ${formatted.title}`.trim();
-    const text = `${formatted.title}\r\n\r\n${formatted.body.replace(/\r?\n/g, '\r\n')}\r\n`;
-    const domain = this.settings.from.split('@')[1] ?? 'arclight';
-    const headers = [
-      `From: ${encodeHeaderValue(event.instanceName)} <${this.settings.from}>`,
-      `To: ${this.settings.to.join(', ')}`,
-      ...(this.settings.cc.length > 0 ? [`Cc: ${this.settings.cc.join(', ')}`] : []),
-      `Subject: ${encodeHeaderValue(subject)}`,
-      `Date: ${this.now().toUTCString()}`,
-      `Message-ID: <${randomBytes(12).toString('hex')}@${domain}>`,
-      'MIME-Version: 1.0',
-      'Content-Type: text/plain; charset=utf-8',
-      'Content-Transfer-Encoding: base64',
-      'X-Mailer: Arclight',
-    ];
-    const raw = `${headers.join('\r\n')}\r\n\r\n${wrap76(Buffer.from(text, 'utf8').toString('base64'))}`;
+    const html = this.settings.format !== 'text';
+    const rendered = renderEventEmail(formatted, { instanceName: event.instanceName, subject, timestamp: event.timestamp });
+    const raw = buildMimeMessage({
+      fromName: event.instanceName,
+      from: this.settings.from,
+      to: this.settings.to,
+      cc: this.settings.cc,
+      subject,
+      text: html ? rendered.text : `${formatted.title}\n\n${formatted.body}\n`,
+      html: html ? rendered.html : undefined,
+      date: this.now(),
+    });
     return {
       from: this.settings.from,
       recipients: [...new Set([...this.settings.to, ...this.settings.cc, ...this.settings.bcc])],

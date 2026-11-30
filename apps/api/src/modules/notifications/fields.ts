@@ -98,6 +98,7 @@ const IMPLEMENTATION_NAMES: Record<NotificationAgentKind, string> = {
   apprise: 'Apprise API',
   notifiarr: 'Notifiarr',
   lunasea: 'LunaSea',
+  resend: 'Resend',
 };
 
 export function implementationName(kind: NotificationAgentKind): string {
@@ -138,6 +139,7 @@ const STATIC_SUPPORT: Record<NotificationAgentKind, ReadonlySet<NotificationEven
   apprise: MESSAGE_EVENTS,
   notifiarr: MESSAGE_EVENTS,
   lunasea: MESSAGE_EVENTS,
+  resend: MESSAGE_EVENTS,
 };
 
 /** Events the agent for `kind` handles with these settings (Emby's `notify` widens it). */

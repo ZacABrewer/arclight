@@ -1836,7 +1836,7 @@ dropped), and a `played` row with no matching session is a play of the item's ru
 
 **Settings.** Section `watchStats` (`GET`/`PUT /settings/watchstats`, admin): `{jellyfin {myStats, wrapped,
 serverStats (nobody/admins/everyone, default admins), showUserNames}, wrapped {shareLinks, shareLinkDays (1-365,
-default 14)}, newsletter {enabled, notificationId (an email connection), recipients (connection/users), weekday
+default 14)}, newsletter {enabled, notificationId (an Email or Resend connection), recipients (connection/users), weekday
 (0-6), hour (0-23), maxItems}}`.
 
 | Method | Path | Purpose |
@@ -1849,7 +1849,7 @@ default 14)}, newsletter {enabled, notificationId (an email connection), recipie
 | DELETE | `/watchstats/wrapped/shares/:id` | Portal route. Revokes a link (own links; admins any) |
 | GET | `/share/wrapped/:token`, `/share/wrapped/:token/image.svg` | Public. The shared page (HTML, strict CSP) and its image; 404 once expired or revoked |
 | GET | `/watchstats/newsletter` | Admin. `{preview {subject, from, to, items, html, text, recipients, problem}, runs}` |
-| POST | `/watchstats/newsletter/send` | Admin. Sends now → `NewsletterRun`; 502 `SEND_FAILED` with the SMTP error |
+| POST | `/watchstats/newsletter/send` | Admin. Sends now → `NewsletterRun`; 502 `SEND_FAILED` with the SMTP or Resend error |
 | GET | `/settings/watchstats`, PUT | Admin. The settings above |
 
 Task `WatchStatsNewsletter` (hourly at :05) prunes expired share links and sends the newsletter in its weekday

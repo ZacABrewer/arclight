@@ -1,14 +1,24 @@
-import { randomBytes } from 'node:crypto';
 import { and, desc, eq, gte, inArray, isNotNull, isNull } from 'drizzle-orm';
 import type { MediaImage, NewsletterItem, NewsletterPreview, NewsletterRun, WatchStatsSettings } from '@arclight/shared';
-import { parseAgentSettings, sendMail, connectSmtp, type EmailSettings, type SmtpConnect } from '@arclight/notifications';
+import {
+  buildMimeMessage,
+  connectSmtp,
+  emailLayout,
+  escapeHtml,
+  parseAgentSettings,
+  sendMail,
+  sendResendEmail,
+  type EmailSettings,
+  type FetchLike,
+  type ResendSettings,
+  type SmtpConnect,
+} from '@arclight/notifications';
 import type { Db } from '../../db/index.js';
 import { episodes, mediaFiles, movies, notifications, series, users } from '../../db/schema.js';
-import { escapeXml } from './card.js';
 import { newsletterRuns } from './schema.js';
 
 // The weekly "recently added" newsletter. It lists the movies and episodes whose files arrived
-// in the last seven days and goes out through an email notification connection's SMTP server
+// in the last seven days and goes out through an Email (SMTP) or Resend notification connection
 // (the connection's own recipients, or Bcc to every active user with an email address).
 
 const WEEK_MS = 7 * 24 * 60 * 60_000;
@@ -19,8 +29,16 @@ export interface NewsletterOptions {
   db: Db;
   now: () => Date;
   connect?: SmtpConnect;
+  /** HTTP for Resend connections. */
+  fetch?: FetchLike;
   instanceName?: string;
 }
+
+/** The connection the newsletter goes out through. */
+type MailConnection = { kind: 'email'; settings: EmailSettings } | { kind: 'resend'; settings: ResendSettings };
+
+/** Resend takes at most 50 addresses per field; larger Bcc lists go out in batches. */
+const RESEND_BATCH = 50;
 
 function poster(images: readonly MediaImage[] | null | undefined): string | null {
   const p = (images ?? []).find((i) => i.coverType === 'poster');
@@ -29,26 +47,18 @@ function poster(images: readonly MediaImage[] | null | undefined): string | null
   return /^https?:\/\//.test(p.url) ? p.url : null;
 }
 
-/** RFC 2047 "B" encoding for header values that are not plain ASCII. */
-function encodeHeaderValue(value: string): string {
-  if (!/[^ -~]/.test(value)) return value;
-  return `=?UTF-8?B?${Buffer.from(value, 'utf8').toString('base64')}?=`;
-}
-
-function wrap76(base64: string): string {
-  return base64.match(/.{1,76}/g)?.join('\r\n') ?? '';
-}
-
 export class Newsletter {
   private readonly db: Db;
   private readonly now: () => Date;
   private readonly connect: SmtpConnect;
+  private readonly fetch: FetchLike;
   private readonly instanceName: string;
 
   constructor(opts: NewsletterOptions) {
     this.db = opts.db;
     this.now = opts.now;
     this.connect = opts.connect ?? connectSmtp;
+    this.fetch = opts.fetch ?? ((input, init) => globalThis.fetch(input, init));
     this.instanceName = opts.instanceName ?? 'Arclight';
   }
 
@@ -96,19 +106,23 @@ export class Newsletter {
     return out.sort((a, b) => (a.addedAt < b.addedAt ? 1 : -1));
   }
 
-  private connection(settings: NewsletterSettings): { problem: string | null; email: EmailSettings | null } {
-    if (settings.notificationId === null) return { problem: 'choose an email connection', email: null };
+  private connection(settings: NewsletterSettings): { problem: string | null; conn: MailConnection | null } {
+    if (settings.notificationId === null) return { problem: 'choose an email connection', conn: null };
     const row = this.db.select().from(notifications).where(eq(notifications.id, settings.notificationId)).get();
-    if (!row) return { problem: 'the chosen email connection no longer exists', email: null };
-    if (row.implementation !== 'email') return { problem: 'the chosen connection is not an email connection', email: null };
+    if (!row) return { problem: 'the chosen email connection no longer exists', conn: null };
+    if (row.implementation !== 'email' && row.implementation !== 'resend') return { problem: 'the chosen connection is not an email connection', conn: null };
     try {
-      return { problem: null, email: parseAgentSettings('email', row.settings) };
+      const conn: MailConnection =
+        row.implementation === 'email'
+          ? { kind: 'email', settings: parseAgentSettings('email', row.settings) }
+          : { kind: 'resend', settings: parseAgentSettings('resend', row.settings) };
+      return { problem: null, conn };
     } catch (err) {
-      return { problem: `the email connection's settings are invalid: ${err instanceof Error ? err.message : String(err)}`, email: null };
+      return { problem: `the email connection's settings are invalid: ${err instanceof Error ? err.message : String(err)}`, conn: null };
     }
   }
 
-  private recipients(settings: NewsletterSettings, email: EmailSettings): { to: string[]; bcc: string[] } {
+  private recipients(settings: NewsletterSettings, email: Pick<EmailSettings, 'to' | 'cc' | 'bcc'>): { to: string[]; bcc: string[] } {
     if (settings.recipients === 'connection') return { to: email.to, bcc: [...email.cc, ...email.bcc] };
     const addresses = this.db
       .select({ email: users.email, settings: users.settings })
@@ -137,31 +151,35 @@ export class Newsletter {
       ...(items.length === 0 ? ['Nothing new this week.'] : []),
     ].join('\r\n');
     const card = (i: NewsletterItem) =>
-      `<tr><td style="padding:8px 12px 8px 0;vertical-align:top;width:72px">${
-        i.posterUrl ? `<img src="${escapeXml(i.posterUrl)}" width="64" alt="" style="border-radius:6px;display:block">` : ''
-      }</td><td style="padding:8px 0;vertical-align:top"><strong>${escapeXml(i.title)}</strong>${i.year ? ` <span style="color:#667">(${i.year})</span>` : ''}${
-        i.detail ? `<br><span style="color:#446">${escapeXml(i.detail)}</span>` : ''
-      }${i.overview ? `<br><span style="color:#667;font-size:13px">${escapeXml(i.overview.length > 220 ? `${i.overview.slice(0, 219)}…` : i.overview)}</span>` : ''}</td></tr>`;
-    const section = (title: string, list: NewsletterItem[]) => (list.length ? `<h2 style="font-size:18px;margin:24px 0 4px">${title}</h2><table role="presentation" cellspacing="0" cellpadding="0">${list.map(card).join('')}</table>` : '');
-    const html = `<!doctype html><html><body style="margin:0;padding:24px;background:#f4f6fa;font-family:Segoe UI,Roboto,Helvetica,Arial,sans-serif;color:#112">
-<div style="max-width:640px;margin:0 auto;background:#fff;border-radius:12px;padding:24px">
-<h1 style="font-size:22px;margin:0">Recently added on ${escapeXml(this.instanceName)}</h1>
-${section('Movies', items.filter((i) => i.mediaType === 'movie'))}${section('Shows', items.filter((i) => i.mediaType !== 'movie'))}${
-      items.length === 0 ? '<p>Nothing new this week.</p>' : ''
-    }
-</div></body></html>`;
+      `<tr><td valign="top" style="padding:10px 14px 10px 0;width:72px">${
+        i.posterUrl ? `<img src="${escapeHtml(i.posterUrl)}" width="64" alt="" style="display:block;width:64px;height:auto;border-radius:6px;border:0">` : ''
+      }</td><td valign="top" style="padding:10px 0;border-bottom:1px solid #e3e8f0"><strong style="color:#0b1830">${escapeHtml(i.title)}</strong>${i.year ? ` <span style="color:#6b7a90">(${i.year})</span>` : ''}${
+        i.detail ? `<br><span style="color:#2f7bff;font-size:14px">${escapeHtml(i.detail)}</span>` : ''
+      }${i.overview ? `<br><span style="color:#4a5872;font-size:13px">${escapeHtml(i.overview.length > 220 ? `${i.overview.slice(0, 219)}…` : i.overview)}</span>` : ''}</td></tr>`;
+    const section = (title: string, list: NewsletterItem[]) =>
+      list.length
+        ? `<h2 style="font-size:13px;letter-spacing:0.06em;text-transform:uppercase;color:#6b7a90;margin:24px 0 4px">${title}</h2><table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0">${list.map(card).join('')}</table>`
+        : '';
+    const html = emailLayout({
+      instanceName: this.instanceName,
+      preheader: subject,
+      content: `<h1 style="margin:0;font-size:22px;line-height:1.3;color:#0b1830">Recently added on ${escapeHtml(this.instanceName)}</h1>${section('Movies', items.filter((i) => i.mediaType === 'movie'))}${section('Shows', items.filter((i) => i.mediaType !== 'movie'))}${
+        items.length === 0 ? '<p style="margin:16px 0 0">Nothing new this week.</p>' : ''
+      }`,
+      footer: 'You get this weekly email because you have an account here.',
+    });
     return { subject, html, text };
   }
 
   preview(settings: NewsletterSettings): NewsletterPreview {
     const items = this.items(this.now().getTime() - WEEK_MS, settings.maxItems);
     const { subject, html, text } = this.render(items);
-    const { problem, email } = this.connection(settings);
-    const rcpt = email ? this.recipients(settings, email) : { to: [], bcc: [] };
+    const { problem, conn } = this.connection(settings);
+    const rcpt = conn ? this.recipients(settings, conn.settings) : { to: [], bcc: [] };
     const count = rcpt.to.length + rcpt.bcc.length;
     return {
       subject,
-      from: email?.from ?? '',
+      from: conn?.settings.from ?? '',
       to: rcpt.to.join(', '),
       items,
       html,
@@ -173,21 +191,7 @@ ${section('Movies', items.filter((i) => i.mediaType === 'movie'))}${section('Sho
 
   /** RFC 5322 multipart/alternative message (text + HTML). */
   buildMessage(input: { from: string; to: string[]; subject: string; html: string; text: string }): string {
-    const boundary = `arclight-${randomBytes(12).toString('hex')}`;
-    const domain = input.from.split('@')[1] ?? 'arclight';
-    const headers = [
-      `From: ${encodeHeaderValue(this.instanceName)} <${input.from}>`,
-      `To: ${input.to.length ? input.to.join(', ') : 'undisclosed-recipients:;'}`,
-      `Subject: ${encodeHeaderValue(input.subject)}`,
-      `Date: ${this.now().toUTCString()}`,
-      `Message-ID: <${randomBytes(12).toString('hex')}@${domain}>`,
-      'MIME-Version: 1.0',
-      `Content-Type: multipart/alternative; boundary="${boundary}"`,
-      'X-Mailer: Arclight',
-    ];
-    const part = (type: string, body: string) =>
-      [`--${boundary}`, `Content-Type: ${type}; charset=utf-8`, 'Content-Transfer-Encoding: base64', '', wrap76(Buffer.from(body, 'utf8').toString('base64'))].join('\r\n');
-    return `${headers.join('\r\n')}\r\n\r\n${part('text/plain', input.text)}\r\n${part('text/html', input.html)}\r\n--${boundary}--\r\n`;
+    return buildMimeMessage({ fromName: this.instanceName, from: input.from, to: input.to, subject: input.subject, text: input.text, html: input.html, date: this.now() });
   }
 
   /** Sends the newsletter now and logs the run. Throws when it cannot be sent. */
@@ -195,13 +199,13 @@ ${section('Movies', items.filter((i) => i.mediaType === 'movie'))}${section('Sho
     const sentAt = this.now().toISOString();
     const log = (recipients: number, items: number, error: string | null): NewsletterRun =>
       this.db.insert(newsletterRuns).values({ sentAt, trigger, recipients, items, error }).returning().get();
-    const { problem, email } = this.connection(settings);
-    if (!email) {
+    const { problem, conn } = this.connection(settings);
+    if (!conn) {
       log(0, 0, problem);
       throw new Error(problem ?? 'no email connection');
     }
     const items = this.items(this.now().getTime() - WEEK_MS, settings.maxItems);
-    const rcpt = this.recipients(settings, email);
+    const rcpt = this.recipients(settings, conn.settings);
     const all = [...new Set([...rcpt.to, ...rcpt.bcc])];
     if (all.length === 0) {
       log(0, items.length, 'no recipients');
@@ -209,22 +213,49 @@ ${section('Movies', items.filter((i) => i.mediaType === 'movie'))}${section('Sho
     }
     const { subject, html, text } = this.render(items);
     try {
-      await sendMail(this.connect, {
-        host: email.host,
-        port: email.port,
-        security: email.security,
-        username: email.username,
-        password: email.password,
-        from: email.from,
-        recipients: all,
-        message: this.buildMessage({ from: email.from, to: rcpt.to, subject, html, text }),
-      });
+      if (conn.kind === 'email') {
+        const email = conn.settings;
+        await sendMail(this.connect, {
+          host: email.host,
+          port: email.port,
+          security: email.security,
+          username: email.username,
+          password: email.password,
+          from: email.from,
+          recipients: all,
+          message: this.buildMessage({ from: email.from, to: rcpt.to, subject, html, text }),
+        });
+      } else {
+        await this.sendResend(conn.settings, rcpt, { subject, html, text });
+      }
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       log(all.length, items.length, message);
       throw err;
     }
     return log(all.length, items.length, null);
+  }
+
+  /** Resend needs someone in To: with only Bcc recipients the sender addresses itself. */
+  private async sendResend(r: ResendSettings, rcpt: { to: string[]; bcc: string[] }, msg: { subject: string; html: string; text: string }): Promise<void> {
+    const from = `${this.instanceName.replace(/[<>"]/g, '')} <${r.from}>`;
+    const to = rcpt.to.length ? rcpt.to : [r.from];
+    const batches: string[][] = [];
+    for (let i = 0; i < rcpt.bcc.length; i += RESEND_BATCH) batches.push(rcpt.bcc.slice(i, i + RESEND_BATCH));
+    for (const [n, bcc] of (batches.length ? batches : [[]]).entries()) {
+      // Later batches only go to their Bcc list, so To does not get the email twice.
+      const batchTo = n === 0 ? to : [r.from];
+      await sendResendEmail(this.fetch, r.apiKey, {
+        from,
+        to: batchTo,
+        ...(bcc.length ? { bcc } : {}),
+        ...(r.replyTo ? { reply_to: r.replyTo } : {}),
+        subject: msg.subject,
+        html: msg.html,
+        text: msg.text,
+        tags: [{ name: 'event', value: 'newsletter' }],
+      });
+    }
   }
 
   runs(limit = 10): NewsletterRun[] {

@@ -144,6 +144,51 @@ describe('Newsletter', () => {
   });
 });
 
+describe('Newsletter through Resend', () => {
+  it('posts the HTML newsletter to the Resend API, batching Bcc lists of more than 50', async () => {
+    const h = await seeded();
+    const id = h.db
+      .insert(notifications)
+      .values({
+        name: 'Resend',
+        implementation: 'resend',
+        tags: [],
+        settings: { apiKey: 're_test', from: 'news@example.com', to: ['family@example.com'] },
+        addedAt: NOW.toISOString(),
+        updatedAt: NOW.toISOString(),
+      })
+      .returning()
+      .get().id;
+    for (let i = 0; i < 60; i++) addUser(h.db, { username: `u${i}`, email: `u${i}@example.com` });
+    const bodies: Record<string, unknown>[] = [];
+    const n = new Newsletter({
+      db: h.db,
+      now: () => NOW,
+      fetch: async (url, init) => {
+        expect(url).toBe('https://api.resend.com/emails');
+        expect((init?.headers as Record<string, string>)['Authorization']).toBe('Bearer re_test');
+        bodies.push(JSON.parse(String(init?.body)) as Record<string, unknown>);
+        return new Response('{"id":"x"}', { status: 200 });
+      },
+    });
+    const settings = { enabled: true, notificationId: id, recipients: 'connection' as const, weekday: 5, hour: 9, maxItems: 30 };
+    expect(n.preview(settings)).toMatchObject({ problem: null, from: 'news@example.com', to: 'family@example.com' });
+
+    await n.send(settings, 'manual');
+    expect(bodies).toHaveLength(1);
+    expect(bodies[0]).toMatchObject({ from: 'Arclight <news@example.com>', to: ['family@example.com'], subject: 'New on Arclight this week: 1 movie, 1 show' });
+    expect(String(bodies[0]!['html'])).toContain('Harbour &lt;Lights&gt;');
+
+    bodies.length = 0;
+    const run = await n.send({ ...settings, recipients: 'users' }, 'manual');
+    expect(run.error).toBeNull();
+    expect(bodies.length).toBeGreaterThanOrEqual(2);
+    expect(bodies.every((b) => (b['bcc'] as string[]).length <= 50)).toBe(true);
+    expect(bodies.flatMap((b) => b['bcc'] as string[])).toContain('u59@example.com');
+    expect(bodies.every((b) => (b['to'] as string[])[0] === 'news@example.com')).toBe(true);
+  });
+});
+
 describe('newsletterDue', () => {
   const s = { enabled: true, weekday: 5, hour: 9 };
   const friday9 = new Date(2026, 10, 6, 9, 5);

@@ -15,6 +15,7 @@ import { RocketChatSettings } from './agents/rocketchat.js';
 import { GoogleChatSettings } from './agents/googlechat.js';
 import { SignalSettings } from './agents/signal.js';
 import { PushbulletSettings } from './agents/pushbullet.js';
+import { ResendSettings } from './agents/resend.js';
 import { ProwlSettings } from './agents/prowl.js';
 import { BarkSettings } from './agents/bark.js';
 import { JoinSettings } from './agents/join.js';
@@ -114,6 +115,10 @@ export const EmailSettings = z.object({
   cc: z.array(z.email()).default([]).describe('CC recipients.'),
   bcc: z.array(z.email()).default([]).describe('BCC recipients.'),
   subjectPrefix: z.string().max(100).default('[Arclight]').describe('Prepended to every subject line.'),
+  format: z
+    .enum(['html', 'text'])
+    .default('html')
+    .describe('html: the designed Arclight email (poster, details, buttons) with a plain-text copy; text: plain text only.'),
 });
 export type EmailSettings = z.infer<typeof EmailSettings>;
 
@@ -201,6 +206,7 @@ export {
   AppriseSettings,
   NotifiarrSettings,
   LunaSeaSettings,
+  ResendSettings,
 };
 
 export const agentSettingsSchemas = {
@@ -233,6 +239,7 @@ export const agentSettingsSchemas = {
   apprise: AppriseSettings,
   notifiarr: NotifiarrSettings,
   lunasea: LunaSeaSettings,
+  resend: ResendSettings,
 } as const satisfies Record<(typeof NOTIFICATION_AGENT_KINDS)[number], z.ZodType>;
 
 export type AgentSettingsMap = {

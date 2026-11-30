@@ -36,7 +36,7 @@ function decodeBody(raw: string): string {
 
 describe('EmailAgent', () => {
   it('builds a grab message with proper headers and a base64 UTF-8 body', () => {
-    const agent = new EmailAgent({ ...SETTINGS, security: 'starttls', subjectPrefix: '[MT]' }, { now: () => new Date('2026-10-25T12:00:00Z') });
+    const agent = new EmailAgent({ ...SETTINGS, security: 'starttls', subjectPrefix: '[MT]', format: 'text' }, { now: () => new Date('2026-10-25T12:00:00Z') });
     const message = agent.buildMessage(GRAB);
     expect(message.subject).toBe('[MT] Episode Grabbed: Signal Lost (2023) - S02E03-E04 - Dead Air + Carrier Wave');
     expect(message.recipients).toEqual(['a@example.com', 'c@example.com', 'hidden@example.com']);
@@ -54,7 +54,7 @@ describe('EmailAgent', () => {
   });
 
   it('encodes non-ASCII subjects and describes imports and health issues', () => {
-    const agent = new EmailAgent({ ...SETTINGS, security: 'starttls', subjectPrefix: '[Média]' });
+    const agent = new EmailAgent({ ...SETTINGS, security: 'starttls', subjectPrefix: '[Média]', format: 'text' });
     const imported = agent.buildMessage(IMPORT);
     expect(imported.subject).toBe('[Média] Movie Imported: Harbour Lights (2021)');
     expect(imported.raw).toContain(`Subject: ${encodeHeaderValue(imported.subject)}`);
