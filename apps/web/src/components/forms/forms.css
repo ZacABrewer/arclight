@@ -24,3 +24,8 @@
 .al-term-list__terms { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 6px; }
 .al-term-list__add { display: flex; gap: 8px; align-items: center; }
 .al-term-list__add .al-input { flex: 1; min-width: 0; }
+.al-tag-browser { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.al-tag-browser__group { border: 1px solid var(--al-line-2); padding: 6px 10px; }
+.al-tag-browser__group > summary { cursor: pointer; color: var(--al-text-2); font-size: 13px; min-height: 28px; display: flex; align-items: center; gap: 8px; }
+.al-tag-browser__group[open] > summary { margin-bottom: 8px; }
+.al-tag-browser__group > .al-tag-toggles { max-height: 260px; overflow: auto; }

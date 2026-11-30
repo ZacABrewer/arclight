@@ -9,6 +9,16 @@ at the end of this file.
 
 ## [Unreleased]
 
+### Added
+- **Recipients per notification:** a notification that sends through an email service (Email or Resend) can now pick who gets it: users with an email address, plus any other addresses you type or paste. Everyone gets a blind copy (Bcc), so recipients never see each other, and big lists go out in batches of 50. An address gets each event only once per service, even when several notifications include it.
+
+### Changed
+- **The email service's To list is optional:** it is now only the fallback for notifications that pick no recipients. If neither has anyone, the delivery fails with "No recipients" in the delivery log.
+- **Tag pickers stay short with many tags:** once there are more than 24 tags, picked tags show first and the rest are behind a search box. Tags with a prefix (like `genre:action`) fold into one collapsed group per prefix, so hundreds of auto tags no longer fill the form.
+
+### Fixed
+- **Templates page scrolling:** the email preview now grows to fit the email instead of scrolling inside its own box, so the mouse wheel scrolls the page over it.
+
 ## [0.29.0] - 2026-11-30
 
 ### Added

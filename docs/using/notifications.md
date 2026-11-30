@@ -21,7 +21,7 @@ Three Notification connection types (Jellyfin, Emby and Plex) do a different job
 
 Settings > Notifications has three tabs that work together:
 
-- **Services** are where messages can go: a Discord webhook, an email account, an ntfy topic, a Home Assistant instance. A service only holds the connection details (address, token, recipients) and its delivery options (attempts and rate limit). It does not decide what it hears about.
+- **Services** are where messages can go: a Discord webhook, an email account, an ntfy topic, a Home Assistant instance. A service only holds the connection details (address, token, and for email a fallback recipient list) and its delivery options (attempts and rate limit). It does not decide what it hears about.
 - **Notifications** decide what is sent where. A notification picks events (for example "a movie was imported" and "a health check failed"), one or more services to send them through, and optional filters, tags and quiet hours. One notification can send to several services, and one service can be used by several notifications.
 - **Templates** decide what the messages look like. There is one template per event (with separate designs for chat messages and for emails), shared by every notification. You only need to touch them if you want different wording, a different image or a different email layout.
 
@@ -48,6 +48,18 @@ Services can be switched off without deleting them. Editing a saved service and 
 Each notification has its own delivery log listing what it sent through which service.
 
 "Everything to a Discord channel, only health problems to my phone" is two notifications: one with every event sending to Discord, and one with the health events sending to your phone's ntfy service.
+
+### Recipients
+
+When a notification sends through an email service (Email or Resend), a **Recipients** section appears under the services. Pick users (only users with an email address are listed) and type or paste any other addresses (press Enter or a comma after each one). So "new requests to the admins, imports to the whole family" is two notifications using the same email service, each with its own recipients.
+
+- Everyone gets the email as a blind copy (Bcc), so recipients never see each other's addresses. The visible To is the service's From address.
+- Large lists are sent in batches of 50 recipients per email.
+- If you pick nobody, the email service sends to its own To, CC and BCC lists, as before. If the service has no To list either, the delivery fails with "No recipients" in the delivery log, and the form warns you before you save.
+- Each address gets an event once per email service, even if several notifications include it: the notification created first wins and the others only send to the addresses it did not cover.
+- Recipients only apply to email services. Chat and push services in the same notification are not affected.
+- Pressing **Test** sends to the notification's recipients.
+- If a picked user is deleted or loses their email address, they are skipped.
 
 ### Upgrading from connections
 
@@ -260,7 +272,7 @@ Notifiarr relays an embed from its own bot to a Discord channel (passthrough).
 
 - **Host**, **Port** (587), **Security**: None, STARTTLS or TLS (STARTTLS).
 - **Username** and **Password** (blank means no authentication).
-- **From**, **To**, **CC**, **BCC**.
+- **From**, and optional **To**, **CC**, **BCC**. These lists are only used by notifications that have no [recipients](#recipients) of their own; leave them empty if every notification picks its recipients.
 - **Subject prefix** (`[Arclight]`).
 - **Format** (html): **html** sends Arclight's designed email, with a plain-text copy for mail apps that do not show HTML. **text** sends plain text only.
 
@@ -274,7 +286,7 @@ Sends email through [Resend](https://resend.com)'s API. Each event goes out with
 
 - **API key** (required): a Resend API key with sending access.
 - **From** (required): an address on a domain you verified in Resend.
-- **To** (required, at most 50), **CC**, **BCC**, **Reply to**.
+- Optional **To** (at most 50), **CC**, **BCC**, used only by notifications without [recipients](#recipients) of their own, and **Reply to**.
 - **Subject prefix** (`[Arclight]`).
 - **Templates**: the Resend template ID or alias for each event. The key is an event type (`grab`, `import`, `upgrade`, `healthIssue`, `requestAvailable`, ... as listed under [Events](#events-notify-on)) or `default` for every event without its own. Leave it empty to send only Arclight's built-in email.
 - **Use the template's subject** (off): when on, the subject line comes from the Resend template instead of Arclight's "[Arclight] Movie Imported: Title (Year)". The template then needs a default subject.

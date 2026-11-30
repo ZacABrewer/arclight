@@ -2,6 +2,7 @@ import { sql } from 'drizzle-orm';
 import { sealedJson } from '../../db/secret-box.js';
 import { sqliteTable, integer, text, index } from 'drizzle-orm/sqlite-core';
 import type {
+  NotificationRecipients,
   NotificationDeliveryState,
   NotificationFilters,
   NotificationEmailTemplate,
@@ -102,6 +103,11 @@ export const notificationRules = sqliteTable('notification_rules', {
   quietHours: text('quiet_hours', { mode: 'json' }).$type<QuietHoursSettings | null>(),
   /** Overrides of the template library, keyed by event key, event type or `default`. */
   templates: text('templates', { mode: 'json' }).$type<NotificationTemplateEntries>().notNull().default(sql`'{}'`),
+  /** Email services only: users (by id) and extra addresses it goes to. Empty: each service's own To. */
+  recipients: text('recipients', { mode: 'json' })
+    .$type<NotificationRecipients>()
+    .notNull()
+    .default(sql`'{"userIds":[],"emails":[]}'`),
   /**
    * The service this rule was made from (the upgrade from per-connection triggers, or an old
    * client creating a connection with trigger flags). Its trigger flags keep the rule's events

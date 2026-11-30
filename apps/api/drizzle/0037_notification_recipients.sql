@@ -1,0 +1,1 @@
+ALTER TABLE `notification_rules` ADD `recipients` text DEFAULT '{"userIds":[],"emails":[]}' NOT NULL;
