@@ -165,7 +165,7 @@ services:
   # lowest-priority subtitle provider, used only when no other provider has a result. Models are
   # cached under ${CONFIG_ROOT}/whisper. CPU by default; ASR_MODEL=small/medium is slower but better.
   whisper:
-    image: onerahmet/openai-whisper-asr-webservice:v1.10.0
+    image: onerahmet/openai-whisper-asr-webservice:v2.0.0
     # GPU (NVIDIA Container Toolkit): use the -gpu image and uncomment the deploy block.
     # image: onerahmet/openai-whisper-asr-webservice:v1.10.0-gpu
     # deploy:
