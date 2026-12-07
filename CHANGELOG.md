@@ -9,6 +9,8 @@ at the end of this file.
 
 ## [Unreleased]
 
+## [0.30.0] - 2026-12-07
+
 ### Added
 - **Compaction:** Arclight can now look for smaller copies of movies and episodes you already have. It searches your indexers for releases of the same item at the same quality, codec, HDR format, audio, edition and audio languages, with no lower custom format score, that are meaningfully smaller, and replaces the file through the normal import, like an upgrade. You set which files are "too large" (MB per hour, or a percent of the quality's preferred size), the minimum saving (percent and MB) and a "too small" floor so it never grabs a starved encode. Quality profiles can turn it off or have their own size rules. Open **Library > Compaction** for the candidates, a history with the space saved, and the settings; run it for the whole library, one file, or from a movie or series page with **Find smaller copy**. It is off by default; when on, the nightly **CompactionSearch** task searches a few files at a time. See [Compaction](docs/using/compaction.md).
 
