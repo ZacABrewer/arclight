@@ -5,6 +5,7 @@ import type { AlbumInfo, ArtistInfo, MediaFileInfo, MediaInfo, NotificationEvent
 import type { AnyMediaType, AudioFile, HistoryEventType, HistoryRecord, HistoryReleaseSource, Job, MediaFile } from '@arclight/shared';
 import type { AppContext } from './app.js';
 import { albums, artists, downloadClients, episodes, mediaFiles, trackedDownloads, tracks } from './db/schema.js';
+import { compactionServiceFor } from './modules/compaction/index.js';
 import { blocklistServiceFor } from './modules/blocklist/index.js';
 import { vpnServiceFor, GRAB_GUARD_REASON } from './modules/vpn/service.js';
 import { subtitlesServiceFor } from './modules/subtitles/index.js';
@@ -638,6 +639,12 @@ export function importsDeps(ctx: AppContext): ImportsDeps {
         }
         // Subtitles: schedule a wanted-search for the freshly imported file (returns at once).
         subtitlesServiceFor(ctx).onImported(event);
+        // Compaction: a smaller copy replaced the file; record what it saved.
+        try {
+          compactionServiceFor(ctx).onImported(event);
+        } catch (err) {
+          ctx.log.warn({ err, fileId: event.file.id }, 'could not record the compaction import');
+        }
       },
     },
     blocklist: {

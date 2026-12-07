@@ -57,6 +57,7 @@ export * from './operations.js';
 export * from './profile-migration.js';
 export * from './media-servers.js';
 export * from './retention.js';
+export * from './compaction.js';
 export * from './watch-history.js';
 export * from './jellyfin-plugin.js';
 export * from './project.js';

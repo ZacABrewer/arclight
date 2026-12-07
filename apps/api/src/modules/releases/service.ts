@@ -140,6 +140,7 @@ import {
   SEARCH_JOB_CRONS,
 } from './jobs.js';
 import { matchRelease, type LibrarySnapshot, type MovieMatch, type SeriesMatch } from './matcher.js';
+import { compactionSpecifications, type CompactionTarget } from './compaction.js';
 import { pendingReleases, releaseSearchResults, releaseSearchState } from './schema.js';
 import { animeSeasonQueries, wantsSeasonSearch } from './season-search.js';
 import { isSearchDue, itemOutcomes, planSearchRuns, searchDueAt, upcomingRuns, type ItemOutcome } from './search-status.js';
@@ -316,6 +317,18 @@ type BookCandidate = Candidate & { match: BookMatch };
 type MusicMatched = { parsed: ParsedMusicRelease; match: AudioMatchResult };
 type BookMatched = { parsed: ParsedAudiobookRelease; match: BookMatchResult };
 type BookTarget = { authorId: number; bookIds?: number[] } | { bookIds: number[] };
+
+/** What a compaction grab records on the tracked download (read back by the import). */
+export interface CompactionGrab {
+  mediaFileId: number;
+  oldSizeBytes: number;
+}
+
+export interface CompactionSearchOutcome {
+  releases: number;
+  evaluated: Evaluated[];
+  grabbed: { evaluated: Evaluated; tracked: TrackedView } | null;
+}
 
 export interface SearchSummary {
   releases: number;
@@ -571,6 +584,8 @@ export class ReleasesService {
       batch?: Batch;
       /** Decision-log batch id; a new one by default. */
       batchId?: string;
+      /** Compaction search: judge against this file with the compaction specs (compaction.ts). */
+      compaction?: CompactionTarget;
     } = {},
   ): Promise<Evaluated[]> {
     const batch = opts.batch ?? this.newBatch();
@@ -580,7 +595,7 @@ export class ReleasesService {
     const out: Evaluated[] = [];
     for (const release of releases) {
       try {
-        const evaluated = await this.decideOne(release, source, batch, settings, propers, opts.criteria, opts.override);
+        const evaluated = await this.decideOne(release, source, batch, settings, propers, opts.criteria, opts.override, opts.compaction);
         if (evaluated) out.push({ ...evaluated, batchId });
       } catch (err) {
         this.log?.warn({ err, title: release.title }, 'release decision failed');
@@ -609,6 +624,7 @@ export class ReleasesService {
     propers: DownloadPropersAndRepacks,
     criteria: SearchCriteria | undefined,
     override: MatchOverride | undefined,
+    compaction?: CompactionTarget,
   ): Promise<Evaluated | null> {
     // The indexer category picks the parser (design 8.3): music categories go to the audio path,
     // as do searches for albums and grabs pinned to an artist.
@@ -726,8 +742,9 @@ export class ReleasesService {
         ? { movieId: match.movie.id }
         : { seriesId: match.series.id, episodes: match.episodes.map((e) => ({ id: e.id, seasonNumber: e.seasonNumber })) };
     const requiredAudio = requiredAudioFor(batch.audioRequirements(), covered, version);
-    const ctx: DecisionContext = requiredAudio ? { ...narrowed, requiredAudio } : narrowed;
-    const ev = evaluate(ctx, candidate);
+    const withAudio: DecisionContext = requiredAudio ? { ...narrowed, requiredAudio } : narrowed;
+    const ctx: DecisionContext = compaction ? { ...withAudio, compaction } : withAudio;
+    const ev = compaction ? evaluate(ctx, candidate, compactionSpecifications) : evaluate(ctx, candidate);
     const decision = buildDecision(source, candidate, ev);
     if (version) decision.versionTag = version.tag;
     const pack = seriesPackCoverage(ctx, candidate);
@@ -1523,7 +1540,7 @@ export class ReleasesService {
     return tracked;
   }
 
-  private async grabEvaluated(e: Evaluated, downloadClientId?: number): Promise<TrackedView> {
+  private async grabEvaluated(e: Evaluated, downloadClientId?: number, extra: { compaction?: CompactionGrab } = {}): Promise<TrackedView> {
     const c = e.candidate;
     if (!c) throw new ReleasesError('VALIDATION', 'Release is not mapped to a library item');
     const d = e.decision;
@@ -1575,6 +1592,8 @@ export class ReleasesService {
         ...(d.pack ? { pack: d.pack } : {}),
         // Read back by the import, which records it on the imported files (upgrades pause).
         ...(override ? { grabOverride: override } : {}),
+        // Read back by the import: the new file must really be smaller than the one it replaces.
+        ...(extra.compaction ? { compaction: extra.compaction } : {}),
       },
     };
 
@@ -2085,6 +2104,45 @@ export class ReleasesService {
       pending: result.pending,
       ...skipped,
     };
+  }
+
+  /**
+   * Compaction search for one library file (compaction module): search the item's indexers,
+   * judge every release with the compaction specs against `target` and grab the best match.
+   * Nothing is parked as pending and the wanted-search status of the item is left alone.
+   */
+  async compactionSearch(
+    target: { movieId: number } | { seriesId: number; episodeIds: number[] },
+    compaction: CompactionTarget,
+    opts: { userInvoked?: boolean; signal?: AbortSignal; grab?: boolean } = {},
+  ): Promise<CompactionSearchOutcome> {
+    const userInvoked = opts.userInvoked ?? false;
+    const { requests, criteria } = this.buildSearch(target, userInvoked);
+    if (requests.length === 0) return { releases: 0, evaluated: [], grabbed: null };
+    const releases = await this.runSearch(requests, 'automatic', opts.signal);
+    const evaluated = await this.decide(releases, userInvoked ? 'userInvokedSearch' : 'search', { criteria, compaction });
+    const approved = prioritize(
+      evaluated.filter((e) => e.rank && e.candidate && e.decision.approved),
+      this.propers(),
+    );
+    let grabbed: { evaluated: Evaluated; tracked: TrackedView } | null = null;
+    if (opts.grab !== false) {
+      for (const best of approved) {
+        try {
+          const tracked = await this.grabEvaluated(best, undefined, {
+            compaction: { mediaFileId: compaction.fileId, oldSizeBytes: compaction.sizeBytes },
+          });
+          grabbed = { evaluated: best, tracked };
+          break;
+        } catch (err) {
+          // A client that is down fails every candidate alike; anything else: try the next one.
+          if (err instanceof ReleasesError && err.code === 'CLIENT_UNAVAILABLE') throw err;
+          this.log?.warn({ err, title: best.decision.title }, 'compaction grab failed');
+        }
+      }
+    }
+    this.logDecisions(evaluated, 'search', grabbed ? [grabbed.evaluated] : [], criteria);
+    return { releases: releases.length, evaluated, grabbed };
   }
 
   /** Interactive search: every decision, approved first then by rank, nothing grabbed. */

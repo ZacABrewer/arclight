@@ -18,7 +18,19 @@ export {
   type ReleaseGate,
   type SearchSummary,
   type SearchTarget,
+  type CompactionGrab,
+  type CompactionSearchOutcome,
 } from './service.js';
+export {
+  compactionMismatches,
+  compactionSpecifications,
+  fileFeatures,
+  mbPerHour,
+  releaseFeatures,
+  sizeWindowRejection,
+  type CompactionTarget,
+  type MediaFeatures,
+} from './compaction.js';
 export {
   CUTOFF_UNMET_AUDIO_SEARCH_JOB,
   CUTOFF_UNMET_SEARCH_JOB,

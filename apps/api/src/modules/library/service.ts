@@ -1240,7 +1240,7 @@ function toMediaFile(row: MediaFileRow, episodeIds: number[]): MediaFile {
   return { ...row, episodeIds };
 }
 
-function episodeIdsForFiles(db: LibraryDb, fileIds: number[]): Map<number, number[]> {
+export function episodeIdsForFiles(db: LibraryDb, fileIds: number[]): Map<number, number[]> {
   const map = new Map<number, number[]>();
   if (fileIds.length === 0) return map;
   const rows = db

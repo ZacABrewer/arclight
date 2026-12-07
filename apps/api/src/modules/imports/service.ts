@@ -2138,6 +2138,7 @@ const NOTHING_TO_DO = new Set<string>([
   'alreadyImported',
   'sameFile',
   'existingFileHasMoreEpisodes',
+  'compactionNotSmaller',
 ]);
 /** Every file of a scan, for the safety filter. */
 function scannedFiles(scan: ScanResult): SafetyFile[] {

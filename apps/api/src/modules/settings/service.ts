@@ -21,6 +21,7 @@ import {
   MusicPlaylistsSettings,
   SoulseekSettings,
   CommunityCatalogueSettings,
+  CompactionSettings,
   DefinitionFeedSettings,
   GuidesSettings,
   HealthScanSettings,
@@ -176,6 +177,9 @@ const sections = {
   // Owned by the updates module: version checks, channel and auto-update window (routes under
   // /settings/updates). Registered here so config files and ARCLIGHT_SETTING__updates__* reach it.
   updates: UpdateSettings,
+  // Owned by the compaction module: smaller copies of files already in the library (routes under
+  // /settings/compaction).
+  compaction: CompactionSettings,
 } as const;
 
 export type SettingsSection = keyof typeof sections;

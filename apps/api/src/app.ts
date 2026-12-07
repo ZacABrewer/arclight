@@ -56,6 +56,7 @@ import { householdsModule } from './modules/households/index.js';
 import { guidesModule } from './modules/guides/index.js';
 import { mediaServersModule } from './modules/media-servers/index.js';
 import { retentionModule } from './modules/retention/index.js';
+import { compactionModule } from './modules/compaction/index.js';
 import { watchHistoryModule } from './modules/watch-history/index.js';
 import { jellyfinPluginModule } from './modules/jellyfin-plugin/index.js';
 import { watchStatsModule } from './modules/watch-stats/index.js';
@@ -218,6 +219,8 @@ export async function buildApp(config: AppConfig, db: Db, log: Logger, opts: Bui
     summaryModule,
     mediaServersModule,
     retentionModule,
+    // Smaller copies of files already in the library (searches and grabs through releases).
+    compactionModule,
     mediaAnalysisModule,
     // Transcode / remux rules; re-analysis after a transcode goes through media-analysis.
     transcodeModule,

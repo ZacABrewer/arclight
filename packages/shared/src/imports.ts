@@ -65,6 +65,8 @@ export const ImportRejectionReason = z.enum([
   'packNotUpgrade',
   /** None of the file's episodes is monitored (packs import only wanted episodes). */
   'notWanted',
+  /** Compaction grab: the downloaded file is not smaller than the library file it was to replace. */
+  'compactionNotSmaller',
 ]);
 export type ImportRejectionReason = z.infer<typeof ImportRejectionReason>;
 
