@@ -90,6 +90,7 @@ import { SystemFeedsPage } from './pages/system/feeds.js';
 import { SystemStatsPage } from './pages/system/stats/stats-page.js';
 import { SystemAuditPage } from './pages/system/audit/audit-page.js';
 import { RetentionPage } from './pages/library/retention/retention-page.js';
+import { CompactionPage } from './pages/library/compaction/compaction-page.js';
 import { SmartCollectionsPage } from './pages/library/smart-collections/smart-collections-page.js';
 import { HygienePage } from './pages/library/hygiene/hygiene-page.js';
 import { RequestDeepLinkPage, parseRequestActionSearch } from './pages/requests/request-deep-link.js';
@@ -366,6 +367,7 @@ export const routeTree = rootRoute.addChildren([
   page('/library/collections', CollectionsPage),
   page('/library/collections/$tmdbId', CollectionDetailPage),
   page('/library/retention', RetentionPage),
+  page('/library/compaction', CompactionPage),
   page('/library/smartcollections', SmartCollectionsPage),
   page('/library/hygiene', HygienePage),
 

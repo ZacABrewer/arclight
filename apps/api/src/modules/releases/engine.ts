@@ -47,6 +47,7 @@ import { displayLanguage, missingLanguages, releaseAudioLanguages, type Required
 import type { DownloadPropersAndRepacks, HistoryEventSummary, ReleaseSettings } from './deps.js';
 import { detectHardcodedSubs, isWhitelistedHardcodedSubs } from './hardcoded-subs.js';
 import type { AlbumMatch, BookMatch } from './audio-matcher.js';
+import type { CompactionTarget } from './compaction.js';
 import type { MatchCriteria, MatchResult, MovieMatch, SeriesMatch, Unmatched } from './matcher.js';
 
 // The decision engine (decision-engine spec §4–§11). Every specification is a pure
@@ -149,6 +150,8 @@ export interface DecisionContext {
   mismatchAction?: ProfileMismatchAction;
   /** Audio languages the item (or its version slot) requires ("Add additional…"); null/absent = none. */
   requiredAudio?: RequiredAudio | null;
+  /** Compaction search: the library file a smaller, matching release would replace (compaction.ts). */
+  compaction?: CompactionTarget;
 }
 
 export type MappedMatch = SeriesMatch | MovieMatch | AlbumMatch | BookMatch;

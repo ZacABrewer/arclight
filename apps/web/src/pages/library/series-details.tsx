@@ -76,6 +76,7 @@ import { ItemHealthPanel, useCanSeeHealth } from './item-health.js';
 import { useAuth } from '../../auth/auth-context.js';
 import { WatchedByPanel } from '../../features/watch-history/watch-history.js';
 import { CrossSeedSearchButton } from '../../features/cross-seed/cross-seed-search.js';
+import { CompactionSearchButton } from './compaction/compaction-button.js';
 import { EpisodeVersionFiles, VersionsEditor, useVersionsDraft } from './versions/versions-editor.js';
 import { AddAdditionalDialog } from '../../features/additional-languages/add-additional-dialog.js';
 import { ItemLanguageChips } from '../../features/additional-languages/item-language-chips.js';
@@ -192,6 +193,7 @@ export function SeriesDetailsPage() {
             <Button onClick={() => setAddLanguage({ targets: [{ seriesId: s.id }], title: s.title })}>{t('features.additionalLanguages.addAdditional')}</Button>
             <RefreshButtons target={{ seriesId: s.id }} />
             <CrossSeedSearchButton target={{ seriesId: s.id }} />
+            <CompactionSearchButton target={{ seriesId: s.id }} />
             <Link className={buttonClass({ variant: 'secondary' })} to="/activity/manual-import" search={{ seriesId: s.id }}>
               {t('common.manualImport')}
             </Link>

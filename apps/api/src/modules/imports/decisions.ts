@@ -70,6 +70,8 @@ export interface GrabbedInfo {
   grabOverride?: GrabOverride;
   /** The user grabbed it by hand (interactive or manual search): unmonitored episodes are wanted too. */
   userInvoked?: boolean;
+  /** A compaction grab: the file it is to replace and that file's size when grabbed. */
+  compaction?: { mediaFileId: number; oldSizeBytes: number };
 }
 
 export interface DecisionContext {
@@ -392,6 +394,21 @@ export const upgradeSpec: ImportSpec = (item, ctx) => {
   return rejections;
 };
 
+/**
+ * Compaction grabs (releases/compaction.ts) replace a file with a smaller copy of the same
+ * quality. The release size was judged at grab time; the file that arrived must really be smaller
+ * than the one it replaces, or the import keeps the library as it is.
+ */
+export const compactionSmallerSpec: ImportSpec = (item, ctx) => {
+  const c = ctx.grab?.compaction;
+  if (!c || item.existingFile) return null;
+  const target = item.existingFiles.find((f) => f.id === c.mediaFileId);
+  const oldSize = target?.sizeBytes ?? c.oldSizeBytes;
+  if (item.sizeBytes < oldSize) return null;
+  const mb = (b: number) => `${Math.round(b / (1024 * 1024))} MB`;
+  return permanent('compactionNotSmaller', `Compaction download (${mb(item.sizeBytes)}) is not smaller than the library file (${mb(oldSize)})`);
+};
+
 // ---------------------------------------------------------------------------------------
 // Engine
 // ---------------------------------------------------------------------------------------
@@ -417,6 +434,7 @@ export const IMPORT_SPECS: ReadonlyArray<[string, ImportSpec]> = [
   ['episodeTitle', episodeTitleSpec],
   ['absoluteNumber', absoluteNumberSpec],
   ['upgrade', upgradeSpec],
+  ['compactionSmaller', compactionSmallerSpec],
 ];
 
 export function evaluate(item: LocalItem, ctx: DecisionContext, specs: ReadonlyArray<[string, ImportSpec]> = IMPORT_SPECS): ImportDecision {
@@ -493,6 +511,12 @@ export function readGrabbedRelease(raw: unknown): GrabbedInfo | null {
   }
   const override = readGrabOverride(r);
   if (override) out.grabOverride = override;
+  const c = r['compaction'];
+  if (c && typeof c === 'object') {
+    const fileId = num((c as Record<string, unknown>)['mediaFileId']);
+    const oldSize = (c as Record<string, unknown>)['oldSizeBytes'];
+    if (fileId !== undefined && typeof oldSize === 'number' && oldSize > 0) out.compaction = { mediaFileId: fileId, oldSizeBytes: oldSize };
+  }
   return out;
 }
 

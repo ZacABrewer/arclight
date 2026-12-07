@@ -5,6 +5,7 @@ import { connectEvents } from './api/events.js';
 import { queryKeys, RECENT_JOBS_LIMIT, subtitleKeys } from './hooks/query-keys.js';
 import { isMusicJob, musicKeys } from './hooks/music-keys.js';
 import { audiobookKeys, isAudiobookJob } from './hooks/audiobook-keys.js';
+import { COMPACTION_JOB, compactionKeys } from './hooks/compaction.js';
 import { healthScanKeys, isHealthJob } from './hooks/health-scan.js';
 import { podcastKeys } from './hooks/podcast-keys.js';
 import { profileMigrationKeys } from './hooks/profile-migration.js';
@@ -45,6 +46,8 @@ export function applyServerEvent(qc: QueryClient, event: ServerEvent): void {
         // Same for audiobooks: AuthorAdd, RefreshAuthor(s), RescanAuthor, BookAdd.
         // A finished health scan or item check changed the findings.
         if (isHealthJob(event.job.name)) void qc.invalidateQueries({ queryKey: healthScanKeys.all });
+        // A finished compaction search moved results, history and the space saved.
+        if (event.job.name === COMPACTION_JOB) void qc.invalidateQueries({ queryKey: compactionKeys.all });
         if (isAudiobookJob(event.job.name)) {
           void qc.invalidateQueries({ queryKey: audiobookKeys.all });
           void qc.invalidateQueries({ queryKey: ['wanted'] });

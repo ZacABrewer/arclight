@@ -315,4 +315,15 @@ describe('decision engine', () => {
     expect(g?.quality?.quality.name).toBe('WEBDL-1080p');
     expect(g?.quality?.revision.version).toBe(2);
   });
+
+  it('imports a compaction download only when it is really smaller than the file it replaces', () => {
+    const grab = readGrabbedRelease({ title: 'X', compaction: { mediaFileId: 5, oldSizeBytes: 3000 } });
+    expect(grab?.compaction).toEqual({ mediaFileId: 5, oldSizeBytes: 3000 });
+    const old = { ...file(5, q(QUALITIES['WEBDL-1080p'])), sizeBytes: 3000 };
+    // Same quality and score: an equal file is accepted as a replacement, and it is smaller.
+    expect(reasons(item({ sizeBytes: 1000, existingFiles: [old] }), ctx({ grab }))).toEqual([]);
+    expect(reasons(item({ sizeBytes: 3000, existingFiles: [old] }), ctx({ grab }))).toEqual(['compactionNotSmaller']);
+    // Not a compaction grab: size does not matter.
+    expect(reasons(item({ sizeBytes: 3000, existingFiles: [old] }), ctx())).toEqual([]);
+  });
 });

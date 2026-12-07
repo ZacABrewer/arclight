@@ -57,6 +57,7 @@ export const FULL_NAV: readonly NavSection[] = [
       { get label() { return t('common.collections'); }, to: '/library/collections' },
       { get label() { return t('nav.addNew'); }, to: '/library/add' },
       { get label() { return t('common.retention'); }, to: '/library/retention', adminOnly: true },
+      { get label() { return t('common.compaction'); }, to: '/library/compaction', adminOnly: true },
       { get label() { return t('nav.smartCollections'); }, to: '/library/smartcollections', adminOnly: true },
       { get label() { return t('common.hygiene'); }, to: '/library/hygiene', adminOnly: true },
     ],

@@ -15,7 +15,7 @@ settings, config (applies `ARCLIGHT_CONFIG_FILE` / `ARCLIGHT_SETTING__*` while r
 before any `onReady`), backup, metadata, library, profiles, guides, indexers, solver,
 download-clients, history, blocklist, releases, import-lists, imports, scene-mapping,
 notifications, media-servers (moves a legacy `mediaServer` value into the list once),
-retention, media-analysis, transcode, library-hygiene, health-scan, stats, updates, push (bus listener on),
+retention, compaction, media-analysis, transcode, library-hygiene, health-scan, stats, updates, push (bus listener on),
 mobile, subtitles, tag-rules, requests, discord-bot, calendar, compat, migrate, vpn, torrent, tracker-stats,
 cross-seed, engine-agent, auth, audit, metrics. The Sonarr/Radarr-shaped compat API mounts at
 the root afterwards. Cross-module hooks resolve their target lazily, so the order only matters
@@ -1931,6 +1931,40 @@ link to `/retention`) is dispatched to the notification connections.
 | POST | `/retention/candidate/:id/apply` | Apply now (ignores grace, pin and dry run) → the candidate (`applied` or `failed` with `error`); 409 when already applied |
 | POST | `/retention/candidate/:id/keep` | Pin: status `kept`; 409 when already applied |
 | DELETE | `/retention/candidate/:id` | Remove (unpins; a later sweep may stage it again) |
+
+## compaction
+
+Module `apps/api/src/modules/compaction`; contract `packages/shared/src/compaction.ts`; tables
+`compaction_searches`, `compaction_history` (migration `0038`); settings section `compaction`.
+User guide: [using/compaction.md](using/compaction.md). Video only (series and movies).
+
+A media file is a candidate when its profile has compaction on (`profiles[].enabled`, default
+true) and it is above either "too large" cutoff (`largerThanMbPerHour`,
+`largerThanPercentOfPreferred` of the quality definition's preferred size × runtime; both 0 =
+every file). Files with a `grabOverride` are never candidates. Profile entries may override any
+rule field. The search is `ReleasesService.compactionSearch`: the item's normal indexer search,
+judged with `compactionSpecifications` (the regular specs without `upgradeDisk`,
+`upgradeAllowed`, `alreadyImported`, `recentGrabHistory`, `queue`, `properInRss`,
+`repackSameGroup`, `delay`, `pendingPushed`, plus `compactionQueue` and `compaction`). The
+`compaction` spec needs the same quality id, no lower revision or custom format score, the same
+episode set (no packs), the codec family / dynamic range / audio class / edition / audio
+languages of the file (each switchable), and a size inside the window (`minSavingsPercent`,
+`minSavingsMb`, `floorPercentOfCurrent`, `floorMbPerHour`). The best approved release
+(`prioritize`) is grabbed with `grabbedRelease.compaction = {mediaFileId, oldSizeBytes}`; the
+import's `compactionSmaller` spec refuses the file (`compactionNotSmaller`) unless it is smaller
+than the library file, and the imports hook marks the history row `imported` with the real sizes.
+Searches run as the `CompactionSearch` job (cron `15 4 * * *`, a no-op while `enabled` is false),
+one file at a time; manual searches share the job key, so only one compaction search runs at once.
+
+| Method | Path | Purpose |
+|---|---|---|
+| GET | `/settings/compaction` | `CompactionSettings` |
+| PUT | `/settings/compaction` | Replace the settings |
+| GET | `/compaction/summary` | `{candidates, candidateBytes, grabbed, imported, savedBytes, pendingBytes}` |
+| GET | `/compaction/candidates` | `CompactionCandidatePage`, largest MB per hour first; `page`, `pageSize`, `mediaType`, `search` |
+| GET | `/compaction/history` | `CompactionHistoryPage`, newest first; `page`, `pageSize` |
+| POST | `/compaction/search` | Body `{mediaFileId}` (that file, "too large" cutoff ignored), `{movieId}` or `{seriesId}` (their candidate files) → 202 `Job` |
+| POST | `/compaction/run` | A library run like the scheduled one, also while `enabled` is false → 202 `Job` |
 
 ## tag-rules (tag management and tag rules)
 

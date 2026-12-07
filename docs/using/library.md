@@ -359,6 +359,7 @@ Scans are kept until Arclight restarts.
 - [Quality profiles](quality-profiles.md) - what "good enough" means
 - [Media management](media-management.md) - naming, root folders, recycle bin and versions layout
 - [Library health scan](health-scan.md) - broken, truncated and wrong files, and how to fix them
+- [Compaction](compaction.md) - replace large files with smaller copies of the same quality
 - [Tags and tag rules](tags.md) - manage tags and tag items automatically by genre, resolution, requester and more
 - [Subtitles](subtitles.md)
 - [Discover and requests](discover-and-requests.md)

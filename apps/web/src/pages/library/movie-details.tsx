@@ -32,6 +32,7 @@ import { ItemHealthPanel, useCanSeeHealth } from './item-health.js';
 import { useAuth } from '../../auth/auth-context.js';
 import { WatchedByPanel } from '../../features/watch-history/watch-history.js';
 import { CrossSeedSearchButton } from '../../features/cross-seed/cross-seed-search.js';
+import { CompactionSearchButton } from './compaction/compaction-button.js';
 import { SearchTab } from './series-details.js';
 import { VersionsEditor, useVersionsDraft } from './versions/versions-editor.js';
 import { AddAdditionalDialog } from '../../features/additional-languages/add-additional-dialog.js';
@@ -164,6 +165,7 @@ export function MovieDetailsPage() {
             <Button onClick={() => setAddingLanguage(true)}>{t('features.additionalLanguages.addAdditional')}</Button>
             <RefreshButtons target={{ movieId: m.id }} />
             <CrossSeedSearchButton target={{ movieId: m.id }} />
+            <CompactionSearchButton target={{ movieId: m.id }} />
             <Link className={buttonClass({ variant: 'secondary' })} to="/activity/manual-import" search={{ movieId: m.id }}>
               {t('common.manualImport')}
             </Link>
