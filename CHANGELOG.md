@@ -9,6 +9,8 @@ at the end of this file.
 
 ## [Unreleased]
 
+## [0.29.1] - 2026-12-06
+
 ### Added
 - **Recipients per notification:** a notification that sends through an email service (Email or Resend) can now pick who gets it: users with an email address, plus any other addresses you type or paste. Everyone gets a blind copy (Bcc), so recipients never see each other, and big lists go out in batches of 50. An address gets each event only once per service, even when several notifications include it.
 
