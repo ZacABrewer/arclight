@@ -87,6 +87,31 @@ describe('ResendAgent', () => {
     expect(agent.buildEmail(GRAB).subject).toBeUndefined();
   });
 
+  it('sends Bcc-only recipients in batches of 50, addressed to the sender', async () => {
+    const r = recorder();
+    const bcc = Array.from({ length: 120 }, (_, i) => `user${i}@example.com`);
+    const agent = createAgent('resend', { ...SETTINGS, to: [], cc: [], bcc: [...bcc, 'USER0@example.com'] }, { fetch: r.fetch });
+    await agent.send(GRAB);
+    expect(r.calls).toHaveLength(3);
+    const bodies = [0, 1, 2].map((i) => r.body(i));
+    expect(bodies.map((b) => b.bcc?.length)).toEqual([50, 50, 20]);
+    for (const b of bodies) {
+      expect(b.to).toEqual(['alerts@example.com']);
+      expect(b.cc).toBeUndefined();
+    }
+    expect(bodies.flatMap((b) => b.bcc)).toEqual(bcc);
+  });
+
+  it('keeps old settings with a To list working and fails clearly without recipients', async () => {
+    const agent = new ResendAgent(parseAgentSettings('resend', { ...SETTINGS, bcc: ['hidden@example.com'] }));
+    expect(agent.buildEmails(GRAB)).toMatchObject([{ to: ['me@example.com'], bcc: ['hidden@example.com'] }]);
+    const empty = createAgent('resend', { apiKey: 're_x', from: 'alerts@example.com' }, { fetch: recorder().fetch });
+    await expect(empty.send(GRAB)).rejects.toMatchObject({
+      code: 'invalidSettings',
+      message: 'No recipients: pick users or add email addresses on the notification',
+    });
+  });
+
   it('reports Resend errors', async () => {
     const r = recorder(403, { name: 'validation_error', message: 'The domain is not verified' });
     const agent = createAgent('resend', SETTINGS, { fetch: r.fetch });

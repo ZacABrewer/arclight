@@ -111,9 +111,12 @@ export const EmailSettings = z.object({
   username: z.string().optional().describe('SMTP username. Leave blank for no authentication.'),
   password: z.string().optional().describe('SMTP password.'),
   from: z.email().describe('Sender address.'),
-  to: z.array(z.email()).min(1).describe('Recipients.'),
-  cc: z.array(z.email()).default([]).describe('CC recipients.'),
-  bcc: z.array(z.email()).default([]).describe('BCC recipients.'),
+  to: z
+    .array(z.email())
+    .default([])
+    .describe('Fallback recipients. Each notification normally picks its own recipients (users or addresses); this list is used only when it has none.'),
+  cc: z.array(z.email()).default([]).describe('CC recipients (fallback only, with To).'),
+  bcc: z.array(z.email()).default([]).describe('BCC recipients (fallback only, with To).'),
   subjectPrefix: z.string().max(100).default('[Arclight]').describe('Prepended to every subject line.'),
   format: z
     .enum(['html', 'text'])

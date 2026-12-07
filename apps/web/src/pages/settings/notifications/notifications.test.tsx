@@ -112,6 +112,7 @@ beforeEach(() => {
       else if (key === 'GET /api/v1/settings/alerts') body = alertSettings;
       else if (key === 'PUT /api/v1/settings/alerts') body = { ...(call.body as object), heldAlerts: 3, quietNow: true };
       else if (key === 'GET /api/v1/user') body = users;
+      else if (key === 'GET /api/v1/notification/recipient-options') body = [{ id: 2, username: 'alex', email: 'alex@example.com' }];
       else if (key === 'POST /api/v1/notification/preview') {
         const req = call.body as { channel?: string; template?: { title?: string; body?: string; subject?: string } };
         const title = (req.template?.title ?? 'Movie downloaded: Dune').replace('{{mediaTitle}}', 'Severance');
@@ -211,6 +212,33 @@ describe('notification (rule) editor', () => {
     expect(body.events).toEqual(expect.arrayContaining(['import.movie', 'import.album', 'import.book', 'requestCreated', 'issueUpdated']));
     expect(body.events).not.toContain('import');
     expect(body.events).not.toContain('import.episode');
+  });
+
+  it('shows Recipients for email services and saves picked users and addresses', async () => {
+    services.push({ id: 5, name: 'Mail', implementation: 'email', enabled: true, tags: [], settings: { host: 'smtp.example.com', from: 'alerts@example.com', to: [] } as never, rateLimitPerMinute: 0, maxAttempts: 3 });
+    try {
+      renderPage();
+      fireEvent.click(await screen.findByRole('button', { name: 'Edit Downloads' }));
+      const dialog = await screen.findByRole('dialog', { name: 'Edit Downloads' });
+      expect(within(dialog).queryByRole('group', { name: 'Recipients' })).toBeNull();
+      fireEvent.click(await within(dialog).findByRole('button', { name: 'Mail' }));
+      const section = await within(dialog).findByRole('group', { name: 'Recipients' });
+      // The service has no To list of its own: nobody would get it.
+      expect(within(section).getByText(/would not reach anyone/)).toBeTruthy();
+      fireEvent.click(await within(section).findByRole('button', { name: 'Users: No users' }));
+      fireEvent.click(within(section).getByRole('checkbox', { name: 'alex · alex@example.com' }));
+      const input = within(section).getByRole('textbox', { name: 'Other email addresses' });
+      fireEvent.change(input, { target: { value: 'family@example.com' } });
+      fireEvent.keyDown(input, { key: 'Enter' });
+      expect(within(section).queryByText(/would not reach anyone/)).toBeNull();
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
+      await waitFor(() => expect(lastCall('PUT', '/api/v1/notification/rule/1')).toBeTruthy());
+      const body = lastCall('PUT', '/api/v1/notification/rule/1')!.body as { serviceIds: number[]; recipients: unknown };
+      expect(body.serviceIds).toEqual([5]);
+      expect(body.recipients).toEqual({ userIds: [2], emails: ['family@example.com'] });
+    } finally {
+      services.splice(1);
+    }
   });
 
   it('requires a name and offers to add a service', async () => {
@@ -356,7 +384,7 @@ describe('template library', () => {
     expect((screen.getByLabelText(/^Banner/) as HTMLSelectElement).value).toBe('backdrop');
     expect(screen.queryByText('Using default')).toBeNull();
     const frame = (await screen.findByTitle('Email preview')) as HTMLIFrameElement;
-    expect(frame.getAttribute('sandbox')).toBe('');
+    expect(frame.getAttribute('sandbox')).toBe('allow-same-origin'); // no allow-scripts: email scripts never run
     expect(frame.getAttribute('srcdoc')).toContain('<h1>');
     fireEvent.click(screen.getByRole('button', { name: 'Reset to default' }));
     await waitFor(() => expect(lastCall('DELETE', '/api/v1/notification/template-library/import.movie')).toBeTruthy());

@@ -4,6 +4,8 @@ import {
   NotificationDeliveryStatus,
   NotificationField,
   NotificationPreview,
+  NotificationRecipientOption,
+  NotificationRecipients,
   NotificationRule,
   NotificationRuleTestResult,
   NotificationTemplateEntry,
@@ -115,6 +117,7 @@ export const NotificationRuleRow = NotificationRule.extend({
   status: NotificationDeliveryStatus.optional(),
   addedAt: z.string().optional(),
   updatedAt: z.string().optional(),
+  recipients: NotificationRecipients.default({ userIds: [], emails: [] }),
 });
 export type NotificationRuleRow = z.infer<typeof NotificationRuleRow>;
 
@@ -132,6 +135,8 @@ export const notificationRulesApi = {
   /** Sends a test through each of the rule's services (its saved version). */
   test: (id: number) => request(`/notification/rule/${id}/test`, NotificationRuleTestResult, { method: 'POST' }),
   deliveries: (id: number) => request(`/notification/rule/${id}/deliveries`, NotificationDelivery.array()),
+  /** Users who have an email address (recipient picker of email notifications). */
+  recipientOptions: () => request('/notification/recipient-options', NotificationRecipientOption.array()),
 };
 
 export const notificationTemplateLibraryApi = {

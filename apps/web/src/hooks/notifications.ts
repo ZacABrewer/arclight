@@ -21,6 +21,7 @@ export const notificationKeys = {
   rules: [...settingsKeys.notifications, 'rules'] as const,
   ruleDeliveries: (id: number) => [...settingsKeys.notifications, 'rules', 'deliveries', id] as const,
   catalog: ['notification-catalog'] as const,
+  recipientOptions: ['notification-recipient-options'] as const,
   library: ['notification-template-library'] as const,
   samples: (kind: NotificationSampleKind) => ['notification-samples', kind] as const,
   personalAll: (userId: number) => ['notification-destinations', userId] as const,
@@ -79,6 +80,10 @@ export function useNotificationRuleDeliveries(id: number | null) {
 }
 
 /** Event catalog, variables and built-in text; static for the life of the page. */
+export function useNotificationRecipientOptions(enabled = true) {
+  return useQuery({ queryKey: notificationKeys.recipientOptions, queryFn: notificationRulesApi.recipientOptions, enabled, retry: false });
+}
+
 export function useNotificationCatalog() {
   return useQuery({ queryKey: notificationKeys.catalog, queryFn: notificationsApi.catalog, retry: false, staleTime: Infinity });
 }

@@ -1,5 +1,5 @@
 import { useId, useMemo, useState } from 'react';
-import { NotificationFilters, channelOf, type NotificationRuleTestResult, type NotificationTemplateEntries, type QuietHoursSettings } from '@arclight/shared';
+import { NotificationFilters, channelOf, type NotificationRecipients, type NotificationRuleTestResult, type NotificationTemplateEntries, type QuietHoursSettings } from '@arclight/shared';
 import { ApiError, errorMessage } from '../../../api/client.js';
 import { notificationRulesApi, type Notification, type NotificationRuleBody, type NotificationRuleRow } from '../../../api/notifications.js';
 import { Button, Checkbox, Chip, ErrorBlock, Field, FormRow, Input, Modal, Skeleton, Tabs, Tag, Toggle } from '../../../arclight/index.js';
@@ -9,6 +9,7 @@ import { TestButton, type TestOutcome } from '../../../components/forms/test-res
 import { useClientListSearch } from '../../../components/list-search.js';
 import { DeliveryLog, DeliveryStatusLine } from '../../../features/notifications/delivery-log.js';
 import { FiltersEditor, filtersOf } from '../../../features/notifications/filters-editor.js';
+import { RecipientsEditor } from '../../../features/notifications/recipients-editor.js';
 import { QuietHoursOverride } from '../../../features/notifications/quiet-hours-override.js';
 import { countEvents, customizedKeys, eventKeyLabel, eventsByGroup, isEventOn, setEntry, setEvents } from '../../../features/notifications/catalog.js';
 import { TemplateEntryEditor, TemplateEventList } from '../../../features/notifications/template-designer.js';
@@ -34,6 +35,7 @@ export interface RuleDraft {
   respectQuietHours: boolean;
   quietHours: QuietHoursSettings | null;
   templates: NotificationTemplateEntries;
+  recipients: NotificationRecipients;
 }
 
 export function ruleDraftOf(rule: NotificationRuleRow | null): RuleDraft {
@@ -48,6 +50,7 @@ export function ruleDraftOf(rule: NotificationRuleRow | null): RuleDraft {
     respectQuietHours: rule?.respectQuietHours ?? true,
     quietHours: rule?.quietHours ?? null,
     templates: rule?.templates ?? {},
+    recipients: { userIds: [...(rule?.recipients?.userIds ?? [])], emails: [...(rule?.recipients?.emails ?? [])] },
   };
 }
 
@@ -60,6 +63,17 @@ export function ruleTestOutcome(results: NotificationRuleTestResult): TestOutcom
     warnings: [],
     errors: failed.map((r) => `${r.name}: ${r.message ?? t('notify.rules.testFailed')}${r.code ? ` (${r.code})` : ''}`),
   };
+}
+
+/** The picked services that send email (they use the notification's recipients). */
+export function emailServicesOf(services: readonly Notification[], ids: readonly number[]): Notification[] {
+  return services.filter((s) => ids.includes(s.id) && channelOf(s.implementation) === 'email');
+}
+
+/** Whether every one of these email services has a To / Cc / Bcc list of its own to fall back on. */
+export function hasFallbackRecipients(services: readonly Notification[]): boolean {
+  const listed = (v: unknown) => Array.isArray(v) && v.length > 0;
+  return services.length > 0 && services.every((s) => listed(s.settings?.['to']) || listed(s.settings?.['cc']) || listed(s.settings?.['bcc']));
 }
 
 function toggle<T>(list: readonly T[], item: T, on: boolean): T[] {
@@ -195,6 +209,7 @@ export function RuleEditor({ rule, onClose }: { rule: NotificationRuleRow | null
   const patch = (next: Partial<RuleDraft>) => setDraft((d) => ({ ...d, ...next }));
   const quietError = draft.quietHours && (!isLocalTime(draft.quietHours.start) || !isLocalTime(draft.quietHours.end));
   const wantsHealth = draft.events.includes('healthIssue');
+  const emailServices = emailServicesOf(services.data ?? [], draft.serviceIds);
 
   const submit = () => {
     if (!draft.name.trim()) {
@@ -236,6 +251,9 @@ export function RuleEditor({ rule, onClose }: { rule: NotificationRuleRow | null
         )}
         <p className="al-caption">{t('notify.rules.servicesHint')}</p>
       </fieldset>
+      {emailServices.length > 0 ? (
+        <RecipientsEditor value={draft.recipients} onChange={(recipients) => patch({ recipients })} fallback={hasFallbackRecipients(emailServices)} />
+      ) : null}
       <fieldset className="al-event-flags">
         <legend className="al-label">{t('notify.rules.events')}</legend>
         <EventPicker value={draft.events} onChange={(events) => patch({ events })} />

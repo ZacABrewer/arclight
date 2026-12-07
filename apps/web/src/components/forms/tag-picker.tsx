@@ -1,6 +1,7 @@
 import { useQuery } from '@tanstack/react-query';
 import { libraryApi } from '../../api/library.js';
 import type { FieldRendererProps } from './types.js';
+import { TagBrowser } from './tag-browser.js';
 import { t } from '../../i18n/index.js';
 
 // Query key matches libraryKeys.library.tags so the library pages share the cache.
@@ -24,22 +25,17 @@ export function TagPicker({ id, value, onChange }: TagPickerProps) {
     );
   }
   return (
-    <div id={id} className="al-tag-toggles" role="group" aria-label={t('common.tags')}>
-      {tags.data.map((item) => {
-        const on = value.includes(item.id);
-        return (
-          <button
-            key={item.id}
-            type="button"
-            className="al-tag al-tag-toggle"
-            aria-pressed={on}
-            onClick={() => onChange(on ? value.filter((v) => v !== item.id) : [...value, item.id])}
-          >
-            {item.label}
-          </button>
-        );
-      })}
-    </div>
+    <TagBrowser
+      id={id}
+      tags={tags.data}
+      value={value}
+      onChange={onChange}
+      renderItem={(item, on, toggle, text) => (
+        <button key={item.id} type="button" className="al-tag al-tag-toggle" aria-pressed={on} title={item.label} onClick={toggle}>
+          {text}
+        </button>
+      )}
+    />
   );
 }
 
