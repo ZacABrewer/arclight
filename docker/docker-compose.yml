@@ -133,7 +133,7 @@ services:
   # extra container; start qBittorrent too only if you want it: docker compose --profile qbittorrent up -d
   qbittorrent:
     profiles: ["qbittorrent"]
-    image: lscr.io/linuxserver/qbittorrent:5.3.0
+    image: lscr.io/linuxserver/qbittorrent:5.3.1
     container_name: qbittorrent
     labels:
       # Opt in to Arclight self-update (Settings > Updates, mode "auto"); it re-pulls this same tag only.
