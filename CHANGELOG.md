@@ -9,6 +9,9 @@ at the end of this file.
 
 ## [Unreleased]
 
+### Fixed
+- **Remove Completed now removes torrents that finish seeding after the import:** Arclight only checked the seeding goal once, at the moment of the import, when a torrent has barely started seeding. Torrents that met their ratio or time later stayed in the client with their files. Every queue refresh now looks again, and removes imported downloads Arclight grabbed once the client says their goal is met. Files another torrent in the same category uses are kept.
+
 ## [0.30.0] - 2026-12-07
 
 ### Added
