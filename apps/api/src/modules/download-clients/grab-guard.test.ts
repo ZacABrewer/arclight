@@ -133,6 +133,84 @@ describe('Remove Completed', () => {
     await h.service.markImported(found.id);
     expect(h.fake.removed).toEqual([]);
   });
+
+  // The usual case for torrents: imported within a minute of finishing, seeding goal met days later.
+  const seeding = { status: 'seeding', progress: 1, remainingBytes: 0 } as const;
+
+  async function importedWhileSeeding() {
+    const h = await withClient();
+    const tracked = await h.service.grab(h.client.id, { title: 'Show.S01E01.1080p', magnet: MAGNET }, TRACKING);
+    h.fake.items = [item({ id: HASH, ...seeding })];
+    await h.service.refreshQueue();
+    await h.service.markImported(tracked.id);
+    await h.service.refreshQueue();
+    expect(h.fake.removed).toEqual([]);
+    return { ...h, tracked };
+  }
+
+  it('removes a download that meets its seeding goal after the import, once', async () => {
+    const h = await importedWhileSeeding();
+    h.advance(3 * 24 * 60 * 60_000);
+    const done = item({ id: HASH, ...seeding, status: 'completed', canBeRemoved: true });
+    h.fake.items = [done];
+    await h.service.refreshQueue();
+    expect(h.fake.removed).toEqual([{ id: HASH, deleteData: true }]);
+    expect(h.service.getTimeline(h.tracked.id).events.at(-1)).toMatchObject({ type: 'removed', data: { trigger: 'removeCompleted' } });
+
+    // Still listed for a moment while the client deletes the files.
+    h.fake.items = [done];
+    await h.service.refreshQueue();
+    expect(h.fake.removed).toHaveLength(1);
+  });
+
+  it('tries again at the next poll when the client refuses the removal', async () => {
+    const h = await importedWhileSeeding();
+    h.fake.items = [item({ id: HASH, ...seeding, status: 'completed', canBeRemoved: true })];
+    h.fake.failRemove = new Error('busy');
+    await h.service.refreshQueue();
+    expect(h.fake.removed).toEqual([]);
+    h.fake.failRemove = null;
+    await h.service.refreshQueue();
+    expect(h.fake.removed).toEqual([{ id: HASH, deleteData: true }]);
+  });
+
+  it('never removes a finished download that is not imported yet', async () => {
+    const h = await withClient();
+    await h.service.grab(h.client.id, { title: 'Show.S01E01.1080p', magnet: MAGNET }, TRACKING);
+    h.fake.items = [item({ id: HASH, ...seeding, status: 'completed', canBeRemoved: true })];
+    await h.service.refreshQueue();
+    await h.service.refreshQueue();
+    expect(h.service.listTracked()[0]).toMatchObject({ trackedState: 'importPending' });
+    expect(h.fake.removed).toEqual([]);
+  });
+
+  it('leaves later-finished downloads alone when they were added by hand or the setting is off', async () => {
+    const h = await withClient();
+    const hand = 'd'.repeat(40);
+    h.fake.items = [item({ id: hand, ...seeding })];
+    await h.service.refreshQueue();
+    await h.service.markImported(h.service.listTracked()[0]!.id);
+    h.fake.items = [item({ id: hand, ...seeding, status: 'completed', canBeRemoved: true })];
+    await h.service.refreshQueue();
+    expect(h.fake.removed).toEqual([]);
+
+    const off = await importedWhileSeeding();
+    off.service.update(off.client.id, { ...qbit('Main'), removeCompletedDownloads: false });
+    off.fake.items = [item({ id: HASH, ...seeding, status: 'completed', canBeRemoved: true })];
+    await off.service.refreshQueue();
+    expect(off.fake.removed).toEqual([]);
+  });
+
+  it('keeps the files when another torrent in the client uses them', async () => {
+    const h = await importedWhileSeeding();
+    const outputPath = '/downloads/Show.S01E01.1080p';
+    h.fake.items = [
+      item({ id: HASH, ...seeding, status: 'completed', canBeRemoved: true, outputPath }),
+      item({ id: 'e'.repeat(40), ...seeding, outputPath }),
+    ];
+    await h.service.refreshQueue();
+    expect(h.fake.removed).toEqual([{ id: HASH, deleteData: false }]);
+  });
 });
 
 describe('alternative speed mirror', () => {

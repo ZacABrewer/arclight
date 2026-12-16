@@ -313,6 +313,8 @@ export class DownloadClientsService {
   private lowVolumes: Array<{ path: string; freeBytes: number }> = [];
   private readonly recovery: () => RecoverySettings;
   private readonly clientHealth = new Map<number, { ok: boolean; at: string; message?: string }>();
+  /** Tracked ids Remove Completed already took out of their client, so it asks only once. */
+  private readonly removedCompleted = new Set<number>();
   /** Copies into the library in progress, by download id (imports report them). */
   private readonly importCopies = new Map<string, { copiedBytes: number; totalBytes: number; startedAt: number }>();
   /** Archive extraction before import, by download id (0..1). */
@@ -765,6 +767,7 @@ export class DownloadClientsService {
         if (transition === 'completed') completedIds.push(id);
         if (transition === 'failed') failedIds.push(id);
       }
+      await this.removeFinishedSeeding(config, client, items);
       summary.removed += this.handleMissing(config, seen, now);
     }
 
@@ -1731,23 +1734,65 @@ export class DownloadClientsService {
       const postImport = config.settings.postImportCategory;
       if (postImport) await client.setCategory(item.downloadId, postImport);
       if (config.removeCompletedDownloads && item.canBeRemoved && item.status !== 'downloading') {
-        const fields = { id, downloadId: item.downloadId, title: item.title, client: config.name };
-        if (item.grabbedRelease === null || item.grabbedRelease === undefined) {
+        if (!hasGrabbedRelease(item)) {
+          const fields = { id, downloadId: item.downloadId, title: item.title, client: config.name };
           this.log?.info(fields, 'remove completed: kept in the client, Arclight did not grab this download');
         } else {
-          await client.removeItem(item.downloadId, true);
-          this.grabGuard.coolDown(releaseKeys(item.grabbedRelease, item.downloadId), 'removed after its import');
-          this.log?.info(fields, 'remove completed: removed from the client with its files (imported, seeding goals met)');
-          this.timeline.record({ id, downloadId: item.downloadId, title: item.title }, 'removed', {
-            message: `Removed from ${config.name} with its files after the import: Remove Completed is on and the seeding goals are met.`,
-            data: { trigger: 'removeCompleted' },
-          });
+          await this.removeCompleted(config, client, item, true);
         }
       }
     } catch (err) {
       this.log?.warn({ err, downloadId: item.downloadId }, 'post-import client action failed');
     }
     return item;
+  }
+
+  /**
+   * Remove Completed for torrents that were still seeding when they were imported. Their goal
+   * is met later, so `markImported` could not remove them; every poll looks again at imported
+   * downloads the client now allows to be removed. Same rules as there: the client setting is
+   * on and Arclight grabbed the download.
+   */
+  private async removeFinishedSeeding(config: DownloadClientResource, client: DownloadClient, items: DownloadItem[]): Promise<void> {
+    if (!config.removeCompletedDownloads) return;
+    for (const item of items) {
+      if (!item.canBeRemoved || item.status === 'downloading') continue;
+      const row = this.db
+        .select()
+        .from(trackedDownloads)
+        .where(and(eq(trackedDownloads.clientId, config.id), eq(trackedDownloads.downloadId, item.id)))
+        .get();
+      if (!row || row.state !== 'imported' || !hasGrabbedRelease(row)) continue;
+      // A client may list a torrent for a moment after accepting its removal.
+      if (this.removedCompleted.has(row.id)) continue;
+      // Cross-seeds share one copy of the data: the torrent goes, the files stay for the others.
+      const shared = items.some((other) => other.id !== item.id && sharesFiles(other.outputPath, item.outputPath));
+      try {
+        await this.removeCompleted(config, client, row, !shared);
+      } catch (err) {
+        // Not marked as removed, so the next poll tries again.
+        this.log?.warn({ err, downloadId: row.downloadId, client: config.name }, 'remove completed failed; trying again at the next poll');
+      }
+    }
+  }
+
+  /** Removes an imported download Arclight grabbed from its client, and records why. */
+  private async removeCompleted(
+    config: DownloadClientResource,
+    client: DownloadClient,
+    item: { id: number; downloadId: string; title: string; grabbedRelease?: unknown },
+    deleteData: boolean,
+  ): Promise<void> {
+    await client.removeItem(item.downloadId, deleteData);
+    this.removedCompleted.add(item.id);
+    this.grabGuard.coolDown(releaseKeys(item.grabbedRelease, item.downloadId), 'removed after its import');
+    const fields = { id: item.id, downloadId: item.downloadId, title: item.title, client: config.name };
+    const files = deleteData ? 'with its files' : 'without its files (another torrent uses them)';
+    this.log?.info(fields, `remove completed: removed from the client ${files} (imported, seeding goals met)`);
+    this.timeline.record({ id: item.id, downloadId: item.downloadId, title: item.title }, 'removed', {
+      message: `Removed from ${config.name} ${files} after the import: Remove Completed is on and the seeding goals are met.`,
+      data: { trigger: 'removeCompleted' },
+    });
   }
 
   // ---- grab ----------------------------------------------------------------------------
@@ -2687,6 +2732,19 @@ function trackingFromRow(row: TrackedDownloadRow) {
     ...(row.authorId !== null ? { authorId: row.authorId } : {}),
     ...(row.bookIds !== null ? { bookIds: row.bookIds } : {}),
   };
+}
+
+/** Remove Completed only touches downloads that carry the release Arclight grabbed. */
+function hasGrabbedRelease(item: { grabbedRelease?: unknown }): boolean {
+  return item.grabbedRelease !== null && item.grabbedRelease !== undefined;
+}
+
+/** True when one download's path is the other's, or lies inside it. */
+function sharesFiles(a: string, b: string): boolean {
+  if (a === '' || b === '') return false;
+  const norm = (p: string) => `${p.replace(/[\\/]+/g, '/').replace(/\/$/, '')}/`;
+  const [x, y] = [norm(a), norm(b)];
+  return x.startsWith(y) || y.startsWith(x);
 }
 
 function isGrabbed(row: TrackedDownloadRow): boolean {
