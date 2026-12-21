@@ -4,7 +4,7 @@
 # that holds only the node binary, the bundle, the addon and the runtime-read assets.
 # Base images are pinned by multi-arch index digest (tag kept for readability); bump both the
 # tag and the digest together, e.g. from `docker buildx imagetools inspect node:24-bookworm-slim`.
-FROM node:24-bookworm-slim@sha256:c86ecead9e55a5210ac1727de38a4ca840bf03dcaf34dc9749addbf383b1920c AS build
+FROM node:25-bookworm-slim@sha256:81db02c4b671288a03915da9534dbd54f96d0e7c24d80ccc54f5b36b2e684370 AS build
 ENV CI=true
 RUN corepack enable && corepack prepare pnpm@10.34.9 --activate
 WORKDIR /src
@@ -17,7 +17,7 @@ RUN pnpm install --offline --frozen-lockfile
 # Web: vite build. Api: scripts/bundle.mjs -> apps/api/dist/{server.mjs,drizzle,definitions,package.json}.
 RUN pnpm --filter @arclight/web build && pnpm --filter @arclight/api build
 
-FROM node:24-bookworm-slim@sha256:c86ecead9e55a5210ac1727de38a4ca840bf03dcaf34dc9749addbf383b1920c AS externals
+FROM node:25-bookworm-slim@sha256:81db02c4b671288a03915da9534dbd54f96d0e7c24d80ccc54f5b36b2e684370 AS externals
 WORKDIR /ext
 # dist/package.json lists only the bundle's externals (scripts/bundle.mjs EXTERNALS).
 COPY --from=build /src/apps/api/dist/package.json ./package.json
